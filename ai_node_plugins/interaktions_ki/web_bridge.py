@@ -7,6 +7,9 @@ import argparse
 import base64
 import hmac
 import json
+import logging
+import hashlib
+import re
 import os
 import sqlite3
 import threading
@@ -25,7 +28,61 @@ _protocol_spec = importlib.util.spec_from_file_location(
 tool_protocol = importlib.util.module_from_spec(_protocol_spec)
 _protocol_spec.loader.exec_module(tool_protocol)
 
-MAX_BODY = 128 * 1024
+import time
+
+# Opt-in metadata only. Never pass messages, arguments, headers or exceptions here.
+def _diag_enabled():
+    return os.environ.get("MEDIAHUB_TOOL_DIAGNOSTICS") == "1"
+
+
+def _diag_id(value):
+    if not isinstance(value, str) or not value:
+        return None
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _diag_name(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) else "redacted"
+
+
+def _diag_choice(value):
+    if isinstance(value, str) and value in ("auto", "none", "required"):
+        return value
+    if isinstance(value, dict):
+        fn = value.get("function")
+        return {"named": _diag_name(fn.get("name")) if isinstance(fn, dict) else "redacted"}
+    return "missing_or_invalid"
+
+
+def _diag_response(message, reason):
+    message = message if isinstance(message, dict) else {}
+    calls = message.get("tool_calls")
+    calls = calls if isinstance(calls, list) else []
+    summaries = []
+    for call in calls[:32]:
+        call = call if isinstance(call, dict) else {}
+        fn = call.get("function")
+        summaries.append({"name": _diag_name(fn.get("name")) if isinstance(fn, dict) else "redacted",
+                          "call_id_sha256": _diag_id(call.get("id"))})
+    return {"finish_reason": reason if isinstance(reason, str) and reason in
+            ("stop", "length", "tool_calls", "content_filter", "function_call") else "missing_or_unknown",
+            "token_limit": True if reason == "length" else "not_proven",
+            "visible_answer": isinstance(message.get("content"), str) and bool(message["content"].strip()),
+            "tool_call_count": len(calls), "tool_calls": summaries}
+
+
+def _diag(event, request_id, **metadata):
+    if not _diag_enabled():
+        return
+    try:
+        logging.getLogger("mediahub.tool_diagnostics").info(
+            "%s", json.dumps({"event": event, "request_id": request_id, **metadata}, ensure_ascii=True))
+    except Exception:
+        # Diagnostics must never change inference or HTTP behavior.
+        pass
+
+
+MAX_BODY = 1024 * 1024
 
 class Bridge:
     def __init__(self, page, db, node_url, token):
@@ -49,28 +106,71 @@ class Bridge:
         req = urllib.request.Request(self.node_url + path,
             data=json.dumps(data).encode("utf-8") if data is not None else None,
             headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=360 if os.environ.get("MEDIAHUB_CPU_TEST_PROFILE") == "1" else 180) as resp:
             return json.load(resp)
 
     def handler(self, lan_host=None, lan_password=None, lan_credentials=None, api_key=None):
         bridge = self
+        # Per-server bounded, expiring metadata; no chat text or tool result values.
+        diagnostic_calls = {}
+        diagnostic_lock = threading.RLock()
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, fmt, *args):
                 print("%s - %s" % (self.address_string(), fmt % args))
             def reply(self, code, value):
+                self._diagnostic_reply(code, value)
                 raw = json.dumps(value, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
+                rid = getattr(self, "_diagnostic_id", None) or getattr(self, "_diagnostic_failed_id", None)
+                started = time.monotonic()
+                try:
+                    self._reply_started = True
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    self.wfile.flush()
+                except OSError as exc:
+                    if rid:
+                        _diag("https_write_error", rid, http_status=code,
+                              exception_type=_diag_name(type(exc).__name__),
+                              elapsed_ms=round((time.monotonic() - started) * 1000, 1))
+                    raise
+                if rid:
+                    _diag("https_write_complete", rid, http_status=code,
+                          elapsed_ms=round((time.monotonic() - started) * 1000, 1))
+            def _diagnostic_reply(self, code, value):
+                rid = getattr(self, "_diagnostic_id", None) or getattr(self, "_diagnostic_failed_id", None)
+                if not rid or not _diag_enabled():
+                    return
+                if code != 200:
+                    _diag("https_rejected", rid, http_status=code,
+                          cause="request_schema_or_options" if code == 400 else "worker_or_bridge_failure")
+                    return
+                choices = value.get("choices", []) if isinstance(value, dict) else []
+                if not choices:
+                    return
+                first = choices[0]
+                info = _diag_response(first.get("message"), first.get("finish_reason"))
+                _diag("https_response", rid, **info)
+                with diagnostic_lock:
+                    for call in info["tool_calls"]:
+                        cid = call["call_id_sha256"]
+                        if cid is not None and cid not in diagnostic_calls:
+                            if len(diagnostic_calls) >= 1024:
+                                del diagnostic_calls[next(iter(diagnostic_calls))]
+                            diagnostic_calls[cid] = {"request": rid, "received": False, "time": time.monotonic()}
+
             def do_GET(self): self.route("GET")
             def do_POST(self): self.route("POST")
             def do_PATCH(self): self.route("PATCH")
             def do_DELETE(self): self.route("DELETE")
             def route(self, method):
+                self._reply_started = False
+                self._diagnostic_id = None
+                self._diagnostic_failed_id = None
                 host = self.headers.get("Host", "")
                 valid_hosts = ("127.0.0.1:%d" % self.server.server_port,
                                "localhost:%d" % self.server.server_port)
@@ -137,8 +237,60 @@ class Bridge:
                 except (ValueError, KeyError, sqlite3.Error) as e:
                     return self.reply(400, {"error": str(e)})
                 except (urllib.error.URLError, TimeoutError, OSError) as e:
-                    return self.reply(502, {"error": "Compute Node nicht erreichbar: " + str(e)})
+                    if self._reply_started:
+                        raise
+                    timed_out = isinstance(e, TimeoutError) or (
+                        isinstance(e, urllib.error.URLError) and isinstance(e.reason, TimeoutError))
+                    _diag("node_transport_error", getattr(self, "_diagnostic_id", None),
+                          exception_type=_diag_name(type(e).__name__), timeout=timed_out)
+                    return self.reply(504 if timed_out else 502, {"error": {
+                        "message": "Compute-Node-Transport fehlgeschlagen",
+                        "type": "node_timeout" if timed_out else "backend_transport_error",
+                        "code": "MEDIAHUB_NODE_TIMEOUT" if timed_out else "MEDIAHUB_NODE_TRANSPORT_ERROR"}})
             def dispatch(self, method, path, body):
+                if not (_diag_enabled() and method == "POST" and path == "/v1/chat/completions"):
+                    return self._dispatch(method, path, body)
+                self._diagnostic_failed_id = None
+                self._diagnostic_id = uuid.uuid4().hex
+                tools = body.get("tools", [])
+                tools = tools if isinstance(tools, list) else []
+                names = []
+                for tool in tools[:128]:
+                    fn = tool.get("function") if isinstance(tool, dict) else None
+                    names.append(_diag_name(fn.get("name")) if isinstance(fn, dict) else "redacted")
+                _diag("https_request", self._diagnostic_id, tool_count=len(tools), tool_names=names,
+                      tool_choice=_diag_choice(body.get("tool_choice", "auto" if tools else "none")))
+                messages = body.get("messages", [])
+                messages = messages if isinstance(messages, list) else []
+                with diagnostic_lock:
+                    now = time.monotonic()
+                    for key in list(diagnostic_calls):
+                        if now - diagnostic_calls[key]["time"] > 1800:
+                            del diagnostic_calls[key]
+                    for message in messages[:160]:
+                        if not isinstance(message, dict) or message.get("role") != "tool":
+                            continue
+                        cid = _diag_id(message.get("tool_call_id"))
+                        known = diagnostic_calls.get(cid)
+                        _diag("tool_result_history_unproven" if not known else
+                              ("tool_result_history_repeated" if known["received"] else "tool_result_received"),
+                              self._diagnostic_id, call_id_sha256=cid,
+                              origin_request_id=known["request"] if known else None,
+                              association="observed_call" if known else "unproven_history",
+                              execution_proven=False)
+                        if known:
+                            known["received"] = True
+                try:
+                    return self._dispatch(method, path, body)
+                except Exception as exc:
+                    self._diagnostic_failed_id = self._diagnostic_id
+                    _diag("bridge_error", self._diagnostic_id,
+                          cause="transport" if isinstance(exc, (OSError, urllib.error.URLError)) else "request_or_bridge_error")
+                    raise
+                finally:
+                    self._diagnostic_id = None
+
+            def _dispatch(self, method, path, body):
                 parts = [urllib.parse.unquote(x) for x in path.strip("/").split("/")]
                 if path == "/v1/models" and method == "GET":
                     return self.reply(200, {"object": "list", "data": [{
@@ -146,8 +298,8 @@ class Bridge:
                         "owned_by": "mediahub"}]})
                 if path == "/v1/chat/completions" and method == "POST":
                     messages = body.get("messages")
-                    if not isinstance(messages, list) or not messages or len(messages) > 40:
-                        return self.reply(400, {"error": {"message": "messages muss 1 bis 40 Eintraege enthalten", "type": "invalid_request_error"}})
+                    if not isinstance(messages, list) or not messages or len(messages) > 160:
+                        return self.reply(400, {"error": {"message": "messages muss 1 bis 160 Eintraege enthalten", "type": "invalid_request_error"}})
                     if body.get("model") != "mediahub-interaktions-ki":
                         return self.reply(400, {"error": {"message": "Unbekanntes Modell", "type": "invalid_request_error"}})
                     if body.get("stream", False) is not False:
@@ -196,20 +348,34 @@ class Bridge:
                             clean[0]["content"] = instructions + "\n\n" + clean[0]["content"]
                         else:
                             clean.insert(0, {"role": "system", "content": instructions})
-                    if len(clean) > 40:
+                    if len(clean) > 160:
                         return self.reply(400, {"error": {"message": "Zu viele Nachrichten nach JSON-Kompatibilitaetsumwandlung", "type": "invalid_request_error"}})
                     payload = {"messages": clean, "tool_calling_mode": mode}
                     if mode == "native":
-                        payload.update(tools=tools, tool_choice=choice, parallel_tool_calls=False)
+                        payload.update(tools=tools, tool_choice=choice, parallel_tool_calls=body.get("parallel_tool_calls", True))
+                    if "mediahub_tool_subset" in body:
+                        payload["mediahub_tool_subset"] = body["mediahub_tool_subset"]
                     for field in ("max_tokens", "temperature"):
                         if field in body:
                             payload[field] = body[field]
+                    if _diag_enabled() and getattr(self, "_diagnostic_id", None):
+                        payload["_mediahub_diag_request"] = self._diagnostic_id
                     created = bridge.node("/jobs", "POST", {"job_type": "chat", "payload": payload, "execution": {}})
                     job_id = created.get("id") or created.get("job_id")
                     if not job_id:
                         return self.reply(502, {"error": {"message": "Compute Node lieferte keine Job-ID", "type": "server_error"}})
                     finished = bridge.node("/jobs/" + urllib.parse.quote(str(job_id), safe="") + "/execute", "POST", {})
+                    if _diag_enabled():
+                        status = finished.get("status")
+                        _diag("node_job_result", getattr(self, "_diagnostic_id", None),
+                              job_status=status if status in ("completed", "failed", "queued", "running", "cancelled") else "unknown")
                     if finished.get("status") != "completed":
+                        if finished.get("error") == "ModelTimeoutError: MEDIAHUB_MODEL_TIMEOUT":
+                            return self.reply(504, {"error": {"message": "Zeitlimit des KI-Modelltransports erreicht", "type": "model_timeout", "code": "MEDIAHUB_MODEL_TIMEOUT"}})
+                        if finished.get("error") == "InferenceBusyError: MEDIAHUB_CPU_OUTCOME_UNKNOWN":
+                            return self.reply(503, {"error": {"message": "Ende der vorherigen CPU-Inferenz noch nicht bestaetigt", "type": "server_busy", "code": "MEDIAHUB_CPU_OUTCOME_UNKNOWN"}})
+                        if finished.get("error") == "InferenceBusyError: MEDIAHUB_CPU_BUSY":
+                            return self.reply(503, {"error": {"message": "CPU-Inferenz voruebergehend belegt", "type": "server_busy", "code": "MEDIAHUB_CPU_BUSY"}})
                         return self.reply(502, {"error": {"message": "KI-Auftrag fehlgeschlagen", "type": "server_error"}})
                     result = finished.get("result") or {}
                     if result.get("worker_id") != "mediahub.interaktions_ki.worker":

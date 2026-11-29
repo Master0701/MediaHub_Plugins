@@ -40,10 +40,41 @@ jobs:
       - name: Globalen Plugin-Test ausführen
         run: python -m pytest -q
 
-      - name: MediaHub- und AI-Node-Plugins sauber bauen
-        run: python build_plugins.py all --clean
+      - name: Release-Plan lesen und validieren
+        id: plan
+        shell: pwsh
+        run: |
+          if (!(Test-Path RELEASE_PLAN.json)) {
+            throw 'RELEASE_PLAN.json fehlt: Release-Assistent muss den Plan mit dem Tag committen.'
+          }
+          $plan = Get-Content RELEASE_PLAN.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($plan.tag -ne $env:RELEASE_TAG) { throw 'Release-Plan passt nicht zum Tag.' }
+          if ($plan.mode -notin @('all','single')) { throw 'Unbekannter Release-Modus.' }
+          if ($plan.mode -eq 'single') {
+            if (!$plan.package -or !$plan.plugin_id) { throw 'Einzel-Release-Plan unvollständig.' }
+            if ($plan.plugin -notmatch '^(ai:)?[A-Za-z0-9_-]+$') { throw 'Ungültiger Plugin-Selektor.' }
+            "selector=$($plan.plugin)" >> $env:GITHUB_OUTPUT
+          } else {
+            "selector=all" >> $env:GITHUB_OUTPUT
+          }
+          "mode=$($plan.mode)" >> $env:GITHUB_OUTPUT
+
+      - name: Ausgewählte Plugins frisch auf GitHub bauen
+        shell: pwsh
+        run: |
+          if ('${{ steps.plan.outputs.mode }}' -eq 'all') {
+            python build_plugins.py all --clean
+          } else {
+            python build_plugins.py '${{ steps.plan.outputs.selector }}'
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build plugin nulltest asset
         run: python -c "import release_plugins; release_plugins.build_plugin_nulltest_release_asset(); release_plugins.verify_plugin_nulltest_release_asset()"
+
+      - name: Unveränderte Plugins aus vorherigem Release übernehmen und SHA256 prüfen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python release_asset_prepare.py
 
       - name: Quellpaket erstellen
         shell: pwsh
@@ -66,6 +97,14 @@ jobs:
             RELEASE_NOTES.md
           if-no-files-found: error
 
+      - name: Release-Titel aus aktuellen Notizen ermitteln
+        id: release_title
+        shell: pwsh
+        run: |
+          $first = (Get-Content RELEASE_NOTES.md -TotalCount 1 -Encoding UTF8)
+          if (!$first.StartsWith('# MediaHub Plugins ')) { throw 'Ungültige Release-Überschrift.' }
+          "title=$($first.Substring(2))" >> $env:GITHUB_OUTPUT
+
       - name: GitHub-Release sicher erstellen oder aktualisieren
         uses: actions/github-script@v8
         env:
@@ -74,7 +113,7 @@ jobs:
           script: |
             const fs = require("fs");
             const tag = process.env.RELEASE_TAG;
-            const title = `MediaHub Plugins ${tag} – vollständiges Release`;
+            const title = fs.readFileSync(process.env.RELEASE_NOTES_PATH, "utf8").split(/\r?\n/, 1)[0].replace(/^#\s+/, "").trim();
             const body = fs.readFileSync(process.env.RELEASE_NOTES_PATH, "utf8");
             const prerelease =
               tag.includes("test") ||
@@ -115,35 +154,6 @@ jobs:
               });
             }
 
-      - name: Alle alten Release-Assets entfernen
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const tag = process.env.RELEASE_TAG;
-            const release = await github.rest.repos.getReleaseByTag({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag,
-            });
-
-            const assets = await github.paginate(
-              github.rest.repos.listReleaseAssets,
-              {
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                release_id: release.data.id,
-                per_page: 100,
-              }
-            );
-
-            for (const asset of assets) {
-              await github.rest.repos.deleteReleaseAsset({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                asset_id: asset.id,
-              });
-            }
-
       - name: Platzhalter-Plugins vom Release ausschließen
         shell: pwsh
         run: |
@@ -158,7 +168,7 @@ jobs:
       - name: Frische Release-Assets hochladen
         uses: softprops/action-gh-release@v3
         with:
-          name: MediaHub Plugins ${{ env.RELEASE_TAG }} – vollständiges Release
+          name: ${{ steps.release_title.outputs.title }}
           tag_name: ${{ env.RELEASE_TAG }}
           body_path: RELEASE_NOTES.md
           generate_release_notes: false
@@ -179,8 +189,7 @@ jobs:
           script: |
             const fs = require("fs");
             const tag = process.env.RELEASE_TAG;
-            const expectedTitle =
-              `MediaHub Plugins ${tag} – vollständiges Release`;
+            const expectedTitle = fs.readFileSync(process.env.RELEASE_NOTES_PATH, "utf8").split(/\r?\n/, 1)[0].replace(/^#\s+/, "").trim();
             const expectedBody =
               fs.readFileSync(process.env.RELEASE_NOTES_PATH, "utf8");
 

@@ -1,4 +1,4 @@
-# MediaHub Plugins v0.5.33 – vollständiges Release
+# MediaHub Plugins v0.5.34 – Einzel-Release: MediaHub Interaktions-KI
 
 ## MediaHub KI-Assistent v7.0.11
 
@@ -41,13 +41,18 @@
 - Private Python-3.12.10-Laufzeit und CPU-/CUDA-PyTorch-Profile geprüft.
 - Runtime-Bereitschaft wird vor Analyseaufträgen geprüft; keine stillschweigende Installation durch Worker.
 
-## MediaHub Interaktions-KI v0.1.13
+## MediaHub Interaktions-KI v0.1.15
 
 - Bestaetigtes CPU-/CUDA-Profil wird nach erfolgreicher lokaler Runtime-/Modellinstallation gespeichert.
 - Lokaler llama.cpp-Server kann bei Chat-Auftraegen anhand der gespeicherten Freigabe automatisch gestartet werden.
 - Runtime-Pfad aus Plugin-Kontext; korrekt gekennzeichnete verwaltete Installation.
 - Keine stillschweigenden Downloads und kein Start fuer LAN-/Remote-Endpunkte.
-- CPU- und CUDA-Nulltest mit echter Inferenz sowie nativem Node-/HTTPS-Tool-Calling am 24.11.2026 bestanden.
+- CPU- und CUDA-Nulltest mit echter Inferenz sowie nativem Node-/HTTPS-Tool-Calling bestanden.
+- Native Werkzeugaufrufe mit `required`, benanntem Werkzeug, `none` und `auto` geprüft.
+- GPU-HTTP-400-Fehler durch älteren JSON-Schema-Validator identifiziert: ioBroker `system_info` enthält `$schema`; die aktuelle gemeinsame Implementierung akzeptiert dieses Schema.
+- Reale ioBroker-`system_info`-Abfrage über die GPU-Interaktions-KI erfolgreich.
+- CPU-/GPU-Version auf 0.1.15 vereinheitlicht und Paket mit SHA256-Prüfsumme gebaut; CPU-/CUDA-Installation und ioBroker-Test im Entwicklungsstand geprüft.
+- Andere Plugin-Versionen unverändert.
 
 ## MediaHub AI Test Provider v1.0.0
 
@@ -75,18 +80,17 @@
 - Paketbau und Windows-Tests erfolgreich; frühere echte CPU-Transkription auf Raspberry Pi dokumentiert.
 - Keine unbelegte Aussage über eine erneute vollständige Windows-Nullinstallation.
 
-## Gemeinsamer Release-Stand
+## Release-Umfang
 
-- Alle veröffentlichten Plugins wurden aus den aktuellen Manifesten vollständig neu gebaut.
-- Für jedes veröffentlichte Plugin stehen eine `.mhplugin`- oder `.mhaiplugin`-Datei und eine `.sha256`-Prüfsumme bereit.
-- Die MediaHub- und AI-Node-Plugin-Kataloge wurden aus den aktuellen Manifesten erzeugt.
-- Geplante Plugins mit Version 0.0.0 bleiben im Katalog sichtbar, werden aber nicht als veröffentlichte Release-Pakete geprüft.
+- Auf GitHub neu gebaut: **MediaHub Interaktions-KI v0.1.15**.
+- Alle anderen Plugin-Pakete werden unverändert aus einem vorherigen GitHub-Release übernommen und mit SHA256 geprüft.
+- Die vollständige Plugin-Übersicht zeigt den gemeinsamen Katalogstand, nicht neu gebaute Pakete.
 
 ## Gemeinsamer Build- und Teststand
 
 - Aktueller Gesamtbuild vom 25.11.2026: `python -B build_plugins.py all` erfolgreich abgeschlossen; 13 Plugin-Pakete erstellt (7 MediaHub, 6 AI-Node), jeweils mit SHA256-Datei.
 - Beide Plugin-Kataloge wurden im aktuellen Gesamtbuild aktualisiert.
-- Zusätzlich `MediaHub_Plugin_Nulltest_v1.0.25.zip` mit SHA256-Datei erstellt.
+- Nulltest v1.0.26 lokal mit `python build_plugins.py nulltest` erfolgreich gebaut; ZIP und SHA256 im Release-Assistenten geprüft.
 - Python-Syntaxprüfung von `build_plugins.py` und `release_plugins.py` erfolgreich; `git diff --check` ohne Fehler (nur Zeilenenden-Warnungen).
 - Release-Assistent `--dry-run --tag v0.5.33` erfolgreich: generierte GitHub-Release-Beschreibung, bestehende Artefakte und Nulltest-Prüfsumme geprüft; kein Commit, Tag, Push oder Release.
 - Historischer Teststand vom 31.10.2026: 102 Python-Haupttests bestanden; fünf zusätzliche Plugin-Testsuiten erfolgreich.
@@ -94,14 +98,9 @@
 - Listen & Export v0.0.0 bleibt Entwicklungsstand und darf nicht als GitHub-Plugin-Asset hochgeladen werden.
 - Ein vollständiger erneuter Mehrplugin-Nulltest sowie die gesonderte Abnahme von `-DiagnoseAlle` stehen weiterhin aus.
 
-## Zusatzwerkzeug: MediaHub Plugin-Nulltest v1.0.25
+## Zusatzwerkzeug: MediaHub Plugin-Nulltest v1.0.26
 
-- Separates ZIP-Asset `MediaHub_Plugin_Nulltest_v1.0.25.zip` mit SHA256-Pruefsumme.
-- Enthaltenes Testskript: `MediaHub_Gemeinsamer_Nulltest_v1.0.25_BOM_DiagnoseAlle.ps1`.
-- GLiNER, SmolVLM2, Speech-to-Text und Interaktions-KI: CPU-/CUDA-Testprofile.
-- Interaktions-KI: native Node-/HTTPS-Tool-Calling-Pruefung mit simuliertem Werkzeug; keine echten ioBroker-Geraete.
-- `-DiagnosePause` fuer isolierte Interaktions-KI CPU; `-DiagnoseAlle` fuer zusaetzliche Protokollmarker (noch separat abzunehmen).
-- Interaktions-KI v0.1.13: CPU und CUDA am 24.11.2026 mit echter Inferenz sowie nativem Node-/HTTPS-Tool-Calling bestanden (CPU einmal, CUDA drei Wiederholungen).
-- Windows-PowerShell-5.1-Syntax und Nulltest-ZIP-Build v1.0.25 am 24.11.2026 bestanden; vollstaendiger Mehrplugin-Test noch offen.
-- Windows PowerShell 5.1, Internetzugang und fuer GPU-Tests eine NVIDIA-GPU erforderlich.
-- Dieses Diagnosewerkzeug ist kein installierbares Plugin.
+- Separates ZIP-Asset `MediaHub_Plugin_Nulltest_v1.0.26.zip` mit SHA256-Prüfsumme.
+- Enthaltenes Testskript: `MediaHub_Gemeinsamer_Nulltest_v1.0.26.ps1`.
+- Nulltest ist ein Diagnosewerkzeug, kein installierbares Plugin.
+- Frühere Teststände und offene Tests sind im Abschnitt 'Gemeinsamer Build- und Teststand' dokumentiert.

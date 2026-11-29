@@ -1,5 +1,7 @@
 param(
     [string]$Tag,
+    [string]$Plugin,
+    [switch]$DryRun,
     [switch]$SkipTests,
     [switch]$NoPush,
     [switch]$Yes
@@ -10,6 +12,12 @@ Set-Location -LiteralPath $PSScriptRoot
 
 $argsList = @(".\release_plugins.py")
 
+if ($Plugin) {
+    $argsList += @("--plugin", $Plugin)
+}
+if ($DryRun) {
+    $argsList += "--dry-run"
+}
 if ($Tag) {
     $argsList += @("--tag", $Tag)
 }

@@ -116,10 +116,22 @@ def exercise(complete):
         check(answer["finish_reason"] == "stop" and not answer["message"].get("tool_calls"),
               "Folgeantwort unvollstaendig oder unerlaubter Aufruf")
         check("21.5" in text or "21,5" in text, "Simulierter Messwert fehlt in Antwort")
+    # Regression: real ioBroker Admin system_info schema that an old GPU validator rejected.
+    # No real ioBroker device or API is contacted; tool_choice=none prevents execution.
+    iobroker_system_info = {"type": "function", "function": {
+        "name": "system_info",
+        "description": "Liefert den ioBroker-Systemstatus (hier nicht ausfuehren).",
+        "parameters": {"type": "object", "properties": {},
+                       "$schema": "http://json-schema.org/draft-07/schema#"}}}
     for choice in ("none", "auto"):
-        STATE["phase"] = choice.title()
-        result = complete(dict(base, messages=[{"role": "user", "content":
-            "Antworte nur mit Hallo. Kein Werkzeug ist dafuer erforderlich."}], tool_choice=choice))
+        STATE["phase"] = "ioBroker-Schema/None" if choice == "none" else choice.title()
+        payload = dict(base, messages=[{"role": "user", "content":
+            "Antworte nur mit Hallo. Kein Werkzeug ist dafuer erforderlich."}], tool_choice=choice)
+        if choice == "none":
+            payload["tools"] = [iobroker_system_info]
+            diagnostic("iobroker_schema_probe", tool_name="system_info",
+                       schema_draft="draft-07", tool_choice="none")
+        result = complete(payload)
         check(result["finish_reason"] == "stop" and not result["message"].get("tool_calls")
               and bool(result["message"].get("content")), "Normaler Chat mit " + choice + " fehlgeschlagen")
     STATE["phase"] = "Chat-ohne-Tools"

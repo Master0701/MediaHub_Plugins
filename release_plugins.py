@@ -379,9 +379,9 @@ def generic_body(plugin: Plugin) -> str:
     return "- Aktueller Plugin-Stand wurde aus dem Manifest übernommen."
 
 
-def build_release_notes(source: str, plugins: list[Plugin], tag: str) -> str:
+def build_release_notes(source: str, plugins: list[Plugin], tag: str, selected: Plugin | None = None) -> str:
     bodies = extract_plugin_bodies(source, plugins)
-    lines = [f"# MediaHub Plugins {tag} – vollständiges Release", ""]
+    lines = [f"# MediaHub Plugins {tag} – " + (f"Einzel-Release: {selected.name}" if selected else "vollständiges Release"), ""]
 
     for plugin in plugins:
         lines.append(f"## {plugin.name} v{plugin.version}")
@@ -393,8 +393,12 @@ def build_release_notes(source: str, plugins: list[Plugin], tag: str) -> str:
         lines.append(body)
         lines.append("")
 
+    if selected:
+        lines.extend(["## Release-Umfang", "", f"- Auf GitHub neu gebaut: **{selected.name} v{selected.version}**.",
+            "- Alle anderen Plugin-Pakete werden unverändert aus einem vorherigen GitHub-Release übernommen und mit SHA256 geprüft.",
+            "- Die vollständige Plugin-Übersicht zeigt den gemeinsamen Katalogstand, nicht neu gebaute Pakete.", ""])
     placeholders = [plugin for plugin in plugins if not plugin.publishable]
-    if placeholders:
+    if placeholders and not selected:
         lines.append("## Gemeinsamer Release-Stand")
         lines.append("")
         lines.append("- Alle veröffentlichten Plugins wurden aus den aktuellen Manifesten vollständig neu gebaut.")
@@ -422,18 +426,11 @@ def build_release_notes(source: str, plugins: list[Plugin], tag: str) -> str:
     nulltest_version_text = ".".join(map(str, nulltest_version))
     nulltest_asset_name = f"MediaHub_Plugin_Nulltest_v{nulltest_version_text}.zip"
     lines.extend([
-        f"## Zusatzwerkzeug: MediaHub Plugin-Nulltest v{nulltest_version_text}",
-        "",
-        f"- Separates ZIP-Asset `{nulltest_asset_name}` mit SHA256-Pruefsumme.",
+        f"## Zusatzwerkzeug: MediaHub Plugin-Nulltest v{nulltest_version_text}", "",
+        f"- Separates ZIP-Asset `{nulltest_asset_name}` mit SHA256-Prüfsumme.",
         f"- Enthaltenes Testskript: `{nulltest_script.name}`.",
-        "- GLiNER, SmolVLM2, Speech-to-Text und Interaktions-KI: CPU-/CUDA-Testprofile.",
-        "- Interaktions-KI: native Node-/HTTPS-Tool-Calling-Pruefung mit simuliertem Werkzeug; keine echten ioBroker-Geraete.",
-        "- `-DiagnosePause` fuer isolierte Interaktions-KI CPU; `-DiagnoseAlle` fuer zusaetzliche Protokollmarker (noch separat abzunehmen).",
-        "- Interaktions-KI v0.1.13: CPU und CUDA am 24.11.2026 mit echter Inferenz sowie nativem Node-/HTTPS-Tool-Calling bestanden (CPU einmal, CUDA drei Wiederholungen).",
-        "- Windows-PowerShell-5.1-Syntax und Nulltest-ZIP-Build v1.0.25 am 24.11.2026 bestanden; vollstaendiger Mehrplugin-Test noch offen.",
-        "- Windows PowerShell 5.1, Internetzugang und fuer GPU-Tests eine NVIDIA-GPU erforderlich.",
-        "- Dieses Diagnosewerkzeug ist kein installierbares Plugin.",
-        "",
+        "- Nulltest ist ein Diagnosewerkzeug, kein installierbares Plugin.",
+        "- Frühere Teststände und offene Tests sind im Abschnitt 'Gemeinsamer Build- und Teststand' dokumentiert.", "",
     ])
     return "\n".join(lines).rstrip() + "\n"
 
@@ -805,6 +802,17 @@ def verify_artifacts(plugins: list[Plugin]) -> None:
         )
 
 
+def verify_selected_artifact(plugin: Plugin) -> None:
+    artifact = RELEASE_DIR / plugin.artifact
+    checksum = RELEASE_DIR / (plugin.artifact + ".sha256")
+    if not artifact.is_file() or not checksum.is_file():
+        raise RuntimeError(f"Einzel-Plugin-Asset fehlt: {plugin.artifact}")
+    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    if checksum.read_text(encoding="utf-8").split()[0].lower() != digest:
+        raise RuntimeError(f"SHA256 falsch: {plugin.artifact}")
+    print(f"[OK] Einzel-Plugin-Paket und SHA256 geprüft: {plugin.artifact}")
+
+
 TEMP_FILE_PATTERNS = (
     re.compile(
         r"^MediaHub_.*_Patch.*\.(?:zip|7z|rar)(?:\.sha256)?$",
@@ -965,6 +973,8 @@ ALLOWED_RELEASE_FILES = {
     "build_plugins.py",
     "prepare_plugin_release.py",
     "release_plugins.py",
+    "RELEASE_PLAN.json",
+    "release_asset_prepare.py",
     "release_plugins.ps1",
     "release_plugins.cmd",
     "validate_plugins.py",
@@ -1208,6 +1218,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Universeller MediaHub-Plugin-Release-Assistent v3"
     )
+    parser.add_argument("--plugin", help="Optional: einzelnes Plugin (Ordnername oder Plugin-ID)")
     parser.add_argument("--tag", help="Release-Tag, z. B. v0.5.5")
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--no-push", action="store_true")
@@ -1223,6 +1234,12 @@ def main() -> int:
     selected_before_build = planned_release_paths(args.release_path)
     validate_repository_text_encoding()
     plugins = load_plugins()
+    selected = None
+    if args.plugin:
+        matches = [p for p in plugins if args.plugin in (p.key, p.plugin_id)]
+        if len(matches) != 1 or not matches[0].publishable:
+            raise RuntimeError("Plugin nicht eindeutig oder nicht veröffentlichbar: " + args.plugin)
+        selected = matches[0]
 
     pending_text = PENDING.read_text(encoding="utf-8")
     validate_release_text_encoding(
@@ -1234,7 +1251,7 @@ def main() -> int:
     if not tag.startswith("v"):
         tag = "v" + tag
 
-    notes = build_release_notes(pending_text, plugins, tag)
+    notes = build_release_notes(pending_text, plugins, tag, selected)
     validate_release_text_encoding(
         notes,
         "generierte Release Notes",
@@ -1242,7 +1259,7 @@ def main() -> int:
 
     if args.dry_run:
         print(f"[DRY-RUN] Release {tag}; keine Dateien werden veraendert.")
-        print(f"[DRY-RUN] GitHub-Titel: MediaHub Plugins {tag} – vollstaendiges Release")
+        print(f"[DRY-RUN] GitHub-Titel: {notes.splitlines()[0][2:]}")
         print("[DRY-RUN] GitHub-Beschreibung (generiert):")
         print(notes)
         print("[DRY-RUN] Freigegebene Commit-Dateien:")
@@ -1250,10 +1267,40 @@ def main() -> int:
             print(f"  - {path}")
         if not selected_before_build:
             print("  (keine offenen Aenderungen)")
-        print("[DRY-RUN] Bestehende Artefakte und SHA256 werden geprueft.")
-        verify_artifacts(plugins)
-        verify_plugin_nulltest_release_asset()
-        print("[DRY-RUN] OK. Kein Cleanup, Build, Commit, Tag, Push oder Release.")
+        print("[DRY-RUN] Quellen und Build-Voraussetzungen werden geprüft.")
+        # Ein Dry-Run darf weder Pakete voraussetzen noch welche erzeugen.
+        # Vorhandene Pakete werden optional geprüft; fehlende werden nur gemeldet.
+        import build_plugins as build
+        candidates = [selected] if selected else [p for p in plugins if p.publishable]
+        for plugin in candidates:
+            source = (AI_NODE_PLUGINS_DIR if plugin.group == "AI-Node" else PLUGINS_DIR) / plugin.key
+            manifest_path = source / "plugin.json"
+            if not manifest_path.is_file():
+                raise RuntimeError(f"Plugin-Quelle fehlt: {manifest_path}")
+            manifest = build.read_manifest(source)
+            if str(manifest.get("version")) != plugin.version:
+                raise RuntimeError(f"Plugin-Version abweichend: {plugin.key}")
+            if plugin.group == "AI-Node":
+                build._validate_ai_node_package_source(source)
+            artifact = ROOT / "release" / plugin.artifact
+            checksum = artifact.with_suffix(artifact.suffix + ".sha256")
+            if artifact.is_file() and checksum.is_file():
+                print(f"[DRY-RUN] Vorhandenes Paket: {artifact.name} (wird beim Release neu gebaut oder übernommen)")
+            else:
+                print(f"[DRY-RUN] Paket fehlt lokal: {artifact.name} (wird beim Release gebaut bzw. übernommen)")
+        version, nulltest_source = build.select_plugin_nulltest_source()
+        if not (build.NULLTEST_SOURCE / "README.md").is_file():
+            raise RuntimeError("Nulltest-README fehlt.")
+        nulltest_name = "MediaHub_Plugin_Nulltest_v" + ".".join(map(str, version)) + ".zip"
+        nulltest_zip = ROOT / "release" / nulltest_name
+        nulltest_sha = ROOT / "release" / (nulltest_name + ".sha256")
+        if nulltest_zip.is_file() and nulltest_sha.is_file():
+            verify_plugin_nulltest_release_asset()
+            print(f"[DRY-RUN] Nulltest-Paket vorhanden und geprüft: {nulltest_name}")
+        else:
+            print(f"[DRY-RUN] Nulltest-Quelle vorhanden: {nulltest_source.name}; Paket wird beim echten Release gebaut.")
+        print("[DRY-RUN] Quellenprüfung OK; kein Build und keine vollständige Release-Abnahme.")
+        print("[DRY-RUN] Kein Cleanup, Commit, Tag, Push oder Release.")
         return 0
 
     # Explicit approval BEFORE any file writes, builds, commits or pushes.
@@ -1270,6 +1317,16 @@ def main() -> int:
         if answer.strip() != "RELEASE":
             raise RuntimeError("Release-Vorbereitung wurde nicht bestaetigt.")
 
+    build_selector = selected.key if selected else None
+    if selected and selected.group == "AI-Node" and any(
+        p.group == "MediaHub" and p.key == selected.key for p in plugins
+    ):
+        build_selector = "ai:" + selected.key
+    plan = {"tag": tag, "mode": "single" if selected else "all",
+            "plugin": build_selector,
+            "plugin_id": selected.plugin_id if selected else None,
+            "package": selected.artifact if selected else None}
+    (ROOT / "RELEASE_PLAN.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     PENDING.write_text(notes, encoding="utf-8")
     RELEASE_NOTES.write_text(notes, encoding="utf-8")
     README.write_text(build_readme(notes, plugins, tag), encoding="utf-8")
@@ -1284,7 +1341,11 @@ def main() -> int:
     # Kataloge und Release-Artefakte vor den Tests aus den aktuellen
     # Plugin-Manifesten neu erzeugen. Dadurch prüfen die Katalogtests
     # immer die Versionen des aktuellen Release-Stands.
-    run(sys.executable, "build_plugins.py", "all", "--clean")
+    if selected:
+        # Kein --clean: parallele lokale Artefakte nicht löschen.
+        run(sys.executable, "build_plugins.py", build_selector)
+    else:
+        run(sys.executable, "build_plugins.py", "all", "--clean")
     build_plugin_nulltest_release_asset()
 
     if not args.skip_tests:
@@ -1310,7 +1371,10 @@ def main() -> int:
     )
     verify_catalog(plugins)
     verify_ai_catalog(plugins)
-    verify_artifacts(plugins)
+    if selected:
+        verify_selected_artifact(selected)
+    else:
+        verify_artifacts(plugins)
     verify_plugin_nulltest_release_asset()
 
     # Include generated notes/catalogs/build-script changes only if Git reports

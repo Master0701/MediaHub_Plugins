@@ -37,8 +37,8 @@ def _paths(mode: str, runtime_root: Path | None = None) -> tuple[Path, Path]:
     return binary, model
 
 
-def ensure_running(endpoint: str, runtime_root: Path | None = None) -> None:
-    """Start only a confirmed local installation or explicit legacy opt-in."""
+def configured_mode(runtime_root: Path | None = None) -> str | None:
+    """Read the same approved profile used for launch; never contact the server."""
     root = Path(runtime_root or os.environ.get('MEDIAHUB_COMPUTE_RUNTIME') or _installed_runtime())
     config_file = root / 'plugin_runtimes' / 'interaktions_ki' / 'launch_config.json'
     if config_file.is_file():
@@ -49,6 +49,105 @@ def ensure_running(endpoint: str, runtime_root: Path | None = None) -> None:
     elif os.environ.get('MEDIAHUB_LLAMA_AUTOSTART') == '1':
         mode = os.environ.get('MEDIAHUB_LLAMA_MODE', 'cuda').lower()
     else:
+        return
+    return mode
+
+
+def owned_cpu_process():
+    with _lock:
+        return _owned_process if _owned_mode == 'cpu' else None
+
+
+def inference_checkpoint():
+    """Capture an owned-process log boundary BEFORE submitting a CPU request.
+
+    Only the serialized MediaHub access may submit to this managed endpoint.
+    Unknown log formats, rotation, multiple tasks and missing ownership fail closed.
+    No health request, inference, process action or log contents leave this helper.
+    """
+    with _lock:
+        if _owned_mode != 'cpu' or _owned_process is None or _owned_log is None:
+            return None
+        try:
+            if _owned_process.poll() is not None:
+                return None
+            path = Path(_owned_log)
+            stat = path.stat()
+            # Include a bounded prefix hash to detect truncation/replacement.
+            with path.open('rb') as stream:
+                prefix = stream.read(min(stat.st_size, 4096))
+            return (_owned_process, path, stat.st_dev, stat.st_ino,
+                    stat.st_size, prefix)
+        except OSError:
+            return None
+
+
+def inference_completion(checkpoint):
+    """Return evidence only for the single task after the captured boundary."""
+    if checkpoint is None:
+        return None
+    proc, path, device, inode, offset, prefix = checkpoint
+    if proc.poll() is not None:
+        return 'process_exited'
+    with _lock:
+        if proc is not _owned_process or _owned_mode != 'cpu' or str(path) != str(_owned_log):
+            return None
+        try:
+            with path.open('rb') as stream:
+                stat = os.fstat(stream.fileno())
+                if (stat.st_dev, stat.st_ino) != (device, inode) or stat.st_size < offset:
+                    return None
+                if stream.read(len(prefix)) != prefix or stat.st_size - offset > 1024 * 1024:
+                    return None
+                stream.seek(offset)
+                raw = stream.read(1024 * 1024 + 1)
+            # Never accept an incomplete last log record.
+            text = raw[:raw.rfind(b'\n') + 1].decode('utf-8', errors='replace')
+        except OSError:
+            return None
+    launches = list(re.finditer(r'slot\s+launch_slot_.*?id\s+(\d+)\s*\|\s*task\s+(\d+)\s*\|\s*processing task', text))
+    if len(launches) != 1:
+        return None
+    launch = launches[0]
+    slot, task = launch.groups()
+    release = re.search(r'slot\s+release.*?id\s+' + slot + r'\s*\|\s*task\s+' + task
+                        + r'\s*\|\s*stop processing:', text[launch.end():])
+    return 'task_released' if release else None
+
+
+def _cpu_test_command(command, mode):
+    """Use the verified CPU profile by default; leave CUDA untouched.
+
+    The launch planner's other arguments remain intact. Explicit values for
+    these options in the approved launch plan take precedence.
+    """
+    if mode != 'cpu':
+        return command
+    command = list(command)
+    configured = set()
+    options_with_value = ('--threads-batch', '--parallel', '--ctx-size', '--cache-ram')
+    for arg in command:
+        for option in options_with_value:
+            if arg == option or arg.startswith(option + '='):
+                configured.add(option)
+        if arg in ('--cache-prompt', '--no-cache-prompt', '--no-context-shift', '--context-shift'):
+            configured.add(arg)
+    for option, value in (('--threads-batch', '8'), ('--parallel', '1'),
+                          ('--ctx-size', '16384'), ('--cache-ram', '0')):
+        if option not in configured:
+            command.extend((option, value))
+    if '--cache-prompt' not in configured and '--no-cache-prompt' not in configured:
+        command.append('--cache-prompt')
+    if '--no-context-shift' not in configured and '--context-shift' not in configured:
+        command.append('--no-context-shift')
+    return command
+
+
+def ensure_running(endpoint: str, runtime_root: Path | None = None) -> None:
+    """Start only a confirmed local installation or explicit legacy opt-in."""
+    root = Path(runtime_root or os.environ.get('MEDIAHUB_COMPUTE_RUNTIME') or _installed_runtime())
+    mode = configured_mode(root)
+    if mode is None:
         return
     parsed = urlsplit(endpoint)
     if parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1') or not parsed.port:
@@ -70,6 +169,7 @@ def ensure_running(endpoint: str, runtime_root: Path | None = None) -> None:
         # Debug-Log-Level nur fuer CUDA aktivieren, um echte Offload-Meldungen zu erhalten.
         if mode == 'cuda':
             plan['command'] = [*plan['command'], '-lv', '4']
+        plan['command'] = _cpu_test_command(plan['command'], mode)
         log_path = str(root / 'logs' / ('llama-' + mode + '.log'))
         result = launch_foreground(plan, confirmed=True, startup_seconds=120, log_path=log_path)
         _owned_process = result['process']
