@@ -1,14 +1,14 @@
-# MediaHub Plugins v0.5.34 – Einzel-Release: MediaHub Interaktions-KI
+# MediaHub Plugins v0.5.35 – vollständiges Release
 
 ## MediaHub KI-Assistent v7.0.11
 
 - Lokaler MediaHub-KI-Assistent mit intelligenter Medienerkennung, In-Video- und Speech-Analyse, Semantic Identity Pipeline, Knowledge Graph, bestätigtem Lernen und neuer Lernroutine mit Review, manueller Korrektur, Lernhistorie und fallgenauem Rückgängig-System.
-- Plugin-Version unverändert; im aktuellen Windows-Gesamtbuild erfolgreich paketiert.
+- Für dieses Release keine Funktionsänderung vorgesehen. Aktuellen Manifeststand vor Build prüfen.
 
 ## MediaHub Audio Metadata Editor v0.0.1
 
 - Audio-Metadaten-Editor für allgemeine Audiodateien und Hörbücher. Der allgemeine Audio-Bereich und der spezialisierte Hörbuch-Bereich verwenden dieselbe Audio-Metadaten-Engine, Tool-Infrastruktur und Sicherheitslogik.
-- Plugin-Version unverändert; im aktuellen Windows-Gesamtbuild erfolgreich paketiert.
+- Für dieses Release keine Funktionsänderung vorgesehen. Aktuellen Manifeststand vor Build prüfen.
 
 ## MediaHub Listen & Export v0.0.0
 
@@ -17,22 +17,22 @@
 ## MediaHub Metadata Editor v0.4.5
 
 - Lokaler Medienbrowser mit Metadaten-, NFO- und Bildeditor, Ordnerauswahl und integrierter Poster-Vorschau.
-- Plugin-Version unverändert; im aktuellen Windows-Gesamtbuild erfolgreich paketiert.
+- Für dieses Release keine Funktionsänderung vorgesehen. Aktuellen Manifeststand vor Build prüfen.
 
 ## MediaHub Mobile Dashboard v0.1.7
 
 - Mobile MediaHub-Oberfläche für Handy und Tablet mit einklappbarer linker Sidebar, QR-Code und Geräte-Kopplung.
-- Plugin-Version unverändert; im aktuellen Windows-Gesamtbuild erfolgreich paketiert.
+- Für dieses Release keine Funktionsänderung vorgesehen. Aktuellen Manifeststand vor Build prüfen.
 
 ## MediaHub Smart Renamer v0.5.18
 
 - Smart Renamer mit Review-Priorisierung, Konfliktgewichtung und prioritätsbasierter Sortierung in Web/Desktop.
-- Plugin-Version unverändert; im aktuellen Windows-Gesamtbuild erfolgreich paketiert.
+- Für dieses Release keine Funktionsänderung vorgesehen. Aktuellen Manifeststand vor Build prüfen.
 
 ## MediaHub WebRemote v0.13.7
 
 - Lokales MediaHub Desktop-Control-Center für PC und Notebook mit vollständigem Web-Assistenten und Live-Downloads.
-- Plugin-Version unverändert; im aktuellen Windows-Gesamtbuild erfolgreich paketiert.
+- Für dieses Release keine Funktionsänderung vorgesehen. Aktuellen Manifeststand vor Build prüfen.
 
 ## MediaHub GLiNER v0.1.3
 
@@ -40,31 +40,24 @@
 - Frische CPU- und CUDA-Nullinstallationen unter Windows mit echter GLiNER-Modellinferenz getestet.
 - Private Python-3.12.10-Laufzeit und CPU-/CUDA-PyTorch-Profile geprüft.
 - Runtime-Bereitschaft wird vor Analyseaufträgen geprüft; keine stillschweigende Installation durch Worker.
+- Ursprüngliche Plugin-Quellen wiederhergestellt. Version bleibt nur dann unverändert, wenn das veröffentlichte Paket tatsächlich unverändert wiederverwendet wird; andernfalls neue Paketversion. Keine neue Runtime-Architektur.
 
-## MediaHub Interaktions-KI v0.1.15
+## MediaHub Interaktions-KI v0.1.16
 
-- Bestaetigtes CPU-/CUDA-Profil wird nach erfolgreicher lokaler Runtime-/Modellinstallation gespeichert.
-- Lokaler llama.cpp-Server kann bei Chat-Auftraegen anhand der gespeicherten Freigabe automatisch gestartet werden.
-- Runtime-Pfad aus Plugin-Kontext; korrekt gekennzeichnete verwaltete Installation.
-- Keine stillschweigenden Downloads und kein Start fuer LAN-/Remote-Endpunkte.
-- CPU- und CUDA-Nulltest mit echter Inferenz sowie nativem Node-/HTTPS-Tool-Calling bestanden.
-- Native Werkzeugaufrufe mit `required`, benanntem Werkzeug, `none` und `auto` geprüft.
-- GPU-HTTP-400-Fehler durch älteren JSON-Schema-Validator identifiziert: ioBroker `system_info` enthält `$schema`; die aktuelle gemeinsame Implementierung akzeptiert dieses Schema.
-- Reale ioBroker-`system_info`-Abfrage über die GPU-Interaktions-KI erfolgreich.
-- CPU-/GPU-Version auf 0.1.15 vereinheitlicht und Paket mit SHA256-Prüfsumme gebaut; CPU-/CUDA-Installation und ioBroker-Test im Entwicklungsstand geprüft.
-- Andere Plugin-Versionen unverändert.
+- Ergänzte Sprachsteuerung, Sprachdialog und Integration des optionalen Voice Assistant; vorhandene CPU-/CUDA- und Tool-Calling-Funktionen beibehalten.
+- Lokale Neuinstallation, echte Chat-Inferenz, Node-/HTTPS-Tool-Calling und GPU-Wechsel Whisper/llama.cpp im Entwicklungsstand erfolgreich.
+- Reguläre GitHub-Paketbezüge und abschließender Build noch zu bestätigen.
 
 ## MediaHub AI Test Provider v1.0.0
 
 - Test-Plugin für die komplette MediaHub-AI-Node-Installationskette.
-- Plugin-Version unverändert; im aktuellen Windows-Gesamtbuild erfolgreich paketiert.
+- Für dieses Release keine Funktionsänderung vorgesehen. Aktuellen Manifeststand vor Build prüfen.
 
-## MediaHub Python Runtime v0.1.3
+## MediaHub Python Runtime v0.1.4
 
-- Gemeinsame portable Python-Runtime v0.1.3 als eigenständiges Windows-Compute-Node-Plugin.
-- Kontrollierte Python-Bereitstellung mit SHA256-/Manifestprüfung, sicherer Entpackung und Schutz vorhandener Installationen.
-- Pluginübergreifende Runtime-Nutzung für GLiNER, SmolVLM2 und Speech-to-Text vorbereitet.
-- Kein automatischer Download allein beim Plugin-Start.
+- Gemeinsamer verwalteter Python-Provider mit SHA256-/Manifestprüfung und lokaler Paketversorgung für die getestete Sprachkette.
+- CPython 3.12.10 als vorhandene portable Laufzeit; keine Änderung der Upstream-Version.
+- Reguläre Bezugsquelle und Kompatibilität der endgültigen Paketversion vor Veröffentlichung prüfen.
 
 ## MediaHub SmolVLM2 Vision v0.1.3
 
@@ -72,35 +65,39 @@
 - Echte CPU- und CUDA-Modellinferenz in separaten Nullinstallationen getestet.
 - FFmpeg und FFprobe werden für die Video-Frame-Verarbeitung im Plugin-Paket mitgeliefert.
 - Gemeinsame Python-Runtime und getrennte Plugin-Abhängigkeiten berücksichtigt.
+- Ursprüngliche Plugin-Quellen wiederhergestellt. Version bleibt nur dann unverändert, wenn das veröffentlichte Paket tatsächlich unverändert wiederverwendet wird; andernfalls neue Paketversion. Keine neue Runtime-Architektur.
 
-## MediaHub Speech-to-Text v0.1.3
+## MediaHub Speech-to-Text v0.1.4
 
-- Speech-to-Text v0.1.3 mit isolierter faster-whisper-Laufzeit.
-- Runtime-Anbindung für den gemeinsamen Python-Runtime-Provider und getrennte Plugin-Umgebung weiterentwickelt.
-- Paketbau und Windows-Tests erfolgreich; frühere echte CPU-Transkription auf Raspberry Pi dokumentiert.
-- Keine unbelegte Aussage über eine erneute vollständige Windows-Nullinstallation.
+- Lokale CPU-/CUDA-Neuinstallation mit geprüften faster-whisper-Abhängigkeiten; echte Inferenz und API-Tests bestanden.
+- Gemeinsame Nutzung durch Interaktions-KI und Voice Assistant, getrennte Plugin-Laufzeit.
+- Versionierte Speech-Runtime-Archive (CPU/CUDA) und Whisper tiny/small/medium 0.1.0 erstellt; GitHub-Pins eingebunden. Das Standardmodell small ist mit Originalrevision, SHA256 und MIT-Model-Card nachgewiesen. Veröffentlichung und Windows-Abnahme stehen noch aus.
 
-## Release-Umfang
+## MediaHub Voice Assistant v0.1.0
 
-- Auf GitHub neu gebaut: **MediaHub Interaktions-KI v0.1.15**.
-- Alle anderen Plugin-Pakete werden unverändert aus einem vorherigen GitHub-Release übernommen und mit SHA256 geprüft.
-- Die vollständige Plugin-Übersicht zeigt den gemeinsamen Katalogstand, nicht neu gebaute Pakete.
+- Erstes reguläres Release vorgesehen, bisher 0.1.0-dev.
+- Optionale lokale Spracheingabe und -ausgabe mit manueller Mikrofonaktivierung und konfigurierbarem Wake-Word (z. B. Jarvis).
+- Piper CPU/CUDA und Wake-Runtime separat verwaltet; Integration in die vorhandene Interaktions-KI und den Plugin-Assistenten.
+- Kontrollierte Aktivierung/Deaktivierung mit automatischem Node-Neustart und erhaltener Node-Identität.
+- WAV-Sprachkette CPU/CUDA und beide CPU-Neustarts im privaten Test bestanden. Reguläre Plugin-Registrierung, Runtime-Manifeste und bestätigte Neustartübergabe im Quellcode integriert; Windows-Abnahme und Weitergabefreigaben stehen noch aus.
+
+## Gemeinsamer Release-Stand
+
+- Alle veröffentlichten Plugins wurden aus den aktuellen Manifesten vollständig neu gebaut.
+- Für jedes veröffentlichte Plugin stehen eine `.mhplugin`- oder `.mhaiplugin`-Datei und eine `.sha256`-Prüfsumme bereit.
+- Die MediaHub- und AI-Node-Plugin-Kataloge wurden aus den aktuellen Manifesten erzeugt.
+- Geplante Plugins mit Version 0.0.0 bleiben im Katalog sichtbar, werden aber nicht als veröffentlichte Release-Pakete geprüft.
 
 ## Gemeinsamer Build- und Teststand
 
-- Aktueller Gesamtbuild vom 25.11.2026: `python -B build_plugins.py all` erfolgreich abgeschlossen; 13 Plugin-Pakete erstellt (7 MediaHub, 6 AI-Node), jeweils mit SHA256-Datei.
-- Beide Plugin-Kataloge wurden im aktuellen Gesamtbuild aktualisiert.
-- Nulltest v1.0.26 lokal mit `python build_plugins.py nulltest` erfolgreich gebaut; ZIP und SHA256 im Release-Assistenten geprüft.
-- Python-Syntaxprüfung von `build_plugins.py` und `release_plugins.py` erfolgreich; `git diff --check` ohne Fehler (nur Zeilenenden-Warnungen).
-- Release-Assistent `--dry-run --tag v0.5.33` erfolgreich: generierte GitHub-Release-Beschreibung, bestehende Artefakte und Nulltest-Prüfsumme geprüft; kein Commit, Tag, Push oder Release.
-- Historischer Teststand vom 31.10.2026: 102 Python-Haupttests bestanden; fünf zusätzliche Plugin-Testsuiten erfolgreich.
-- Historischer Gesamtbuild vom 31.10.2026: zwölf Plugin-Pakete (7 MediaHub, 5 AI-Node), einschließlich Listen & Export v0.0.0.
-- Listen & Export v0.0.0 bleibt Entwicklungsstand und darf nicht als GitHub-Plugin-Asset hochgeladen werden.
-- Ein vollständiger erneuter Mehrplugin-Nulltest sowie die gesonderte Abnahme von `-DiagnoseAlle` stehen weiterhin aus.
+- 12.12.2026: lokaler Nulltest v1.0.38, Speech-to-Text CPU/CUDA, Interaktions-KI CPU/CUDA, Voice Assistant CPU/CUDA mit WAV-Sprachdialog, GPU-Backend-Wechsel Whisper/llama.cpp und zwei echte CPU-Node-Neustarts: acht Prüfergebnisse PASS.
+- Separater lokaler Durchlauf: SmolVLM2 CPU/CUDA PASS; GLiNER CPU/CUDA Installationsbestätigung fehlgeschlagen. Die GLiNER- und SmolVLM2-Originalquellen wurden anschließend wiederhergestellt (PASS_SOURCE_RESTORE). Die vorhandenen Testpakete stammen noch von vor der Wiederherstellung.
+- Pauschale Voice-Namenssperre im Plugin-Release-Assistenten entfernt (PASS_VOICE_NAME_BLOCK_REMOVED). Lizenzprüfung und Ausschluss echter DEV-Artefakte bleiben erhalten.
+- Kein öffentlicher Online-Nulltest, keine abschließende Abnahme der neuen Release-Binaries, kein Nachweis einer vollständigen Mikrofon-/GUI-Abnahme.
 
-## Zusatzwerkzeug: MediaHub Plugin-Nulltest v1.0.26
+## Zusatzwerkzeug: MediaHub Plugin-Nulltest v1.0.29
 
-- Separates ZIP-Asset `MediaHub_Plugin_Nulltest_v1.0.26.zip` mit SHA256-Prüfsumme.
-- Enthaltenes Testskript: `MediaHub_Gemeinsamer_Nulltest_v1.0.26.ps1`.
+- Separates ZIP-Asset `MediaHub_Plugin_Nulltest_v1.0.29.zip` mit SHA256-Prüfsumme.
+- Enthaltenes Testskript: `MediaHub_Gemeinsamer_Nulltest_v1.0.29.ps1`.
 - Nulltest ist ein Diagnosewerkzeug, kein installierbares Plugin.
 - Frühere Teststände und offene Tests sind im Abschnitt 'Gemeinsamer Build- und Teststand' dokumentiert.

@@ -2,9 +2,46 @@
 
 from __future__ import annotations
 
+# MediaHub: local Windows assets; original Linux behaviour in helper.
+import importlib.util as _mh_import_util
+from pathlib import Path as _mh_Path
+_mh_spec = _mh_import_util.spec_from_file_location("mediahub_plugin_local_support", _mh_Path(__file__).with_name("plugin_local_support.py"))
+if _mh_spec is None or _mh_spec.loader is None:
+    raise RuntimeError("Local plugin support missing")
+_mh_local = _mh_import_util.module_from_spec(_mh_spec)
+_mh_spec.loader.exec_module(_mh_local)
+
 import importlib.util
+import math
+from numbers import Real
 from pathlib import Path
 from typing import Any
+
+
+# Used only by the serial persistent runtime when explicitly requested.
+_cached_model = None
+_cached_key = None
+_model_load_count = 0
+
+
+def clear_model_cache() -> None:
+    global _cached_model, _cached_key
+    _cached_model = None
+    _cached_key = None
+
+
+def _get_model(factory, name, device, compute_type, cpu_threads, reuse, local_only=False):
+    global _cached_model, _cached_key, _model_load_count
+    key = (name, device, compute_type, cpu_threads)
+    if reuse and _cached_model is not None and _cached_key == key:
+        return _cached_model
+    clear_model_cache()
+    model = factory(name, device=device, compute_type=compute_type,
+                    cpu_threads=cpu_threads, **({"local_files_only": True} if local_only else {}))
+    _model_load_count += 1
+    if reuse:
+        _cached_model, _cached_key = model, key
+    return model
 
 
 class SpeechEngineError(RuntimeError):
@@ -109,6 +146,44 @@ def _mock_transcribe(
     }
 
 
+def _finite_metric(value, minimum=None, maximum=None):
+    # Do not invent evidence when a backend omits or corrupts a metric.
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return None
+    try:
+        value = float(value)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    if not math.isfinite(value) or (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+        return None
+    return value
+
+
+def _segment_evidence(segment):
+    evidence = {}
+    for key, lo, hi in (('avg_logprob', None, 0), ('no_speech_prob', 0, 1), ('compression_ratio', 0, None)):
+        value = _finite_metric(getattr(segment, key, None), lo, hi)
+        if value is not None:
+            evidence[key] = value
+    words = getattr(segment, 'words', None)
+    if isinstance(words, (list, tuple)):
+        evidence['words'] = []
+        for word in words:
+            text = getattr(word, 'word', None)
+            if not isinstance(text, str) or not text.strip():
+                continue
+            item = {'word': text}
+            start = _finite_metric(getattr(word, 'start', None), 0)
+            end = _finite_metric(getattr(word, 'end', None), 0)
+            if start is not None and end is not None and end >= start:
+                item.update(start=start, end=end)
+            probability = _finite_metric(getattr(word, 'probability', None), 0, 1)
+            if probability is not None:
+                item['probability'] = probability
+            evidence['words'].append(item)
+    return evidence
+
+
 def _faster_whisper_transcribe(
     *,
     path: Path,
@@ -166,21 +241,36 @@ def _faster_whisper_transcribe(
         )
     )
 
-    model = WhisperModel(
-        model_name,
-        device=device,
-        compute_type=compute_type,
-        cpu_threads=cpu_threads,
+    local_only = options.get("local_files_only", False)
+    if type(local_only) is not bool:
+        raise ValueError("invalid_local_files_only")
+    loads_before = _model_load_count
+    model = _get_model(
+        _mh_local.whisper_model, model_name, device, compute_type, cpu_threads,
+        options.get("reuse_model") is True, local_only,
     )
+
+    model_cache = {
+        "load_count": _model_load_count,
+        "hit": _model_load_count == loads_before,
+    }
 
     language = options.get(
         "language"
     )
 
+    quality_evidence = options.get('quality_evidence', False)
+    if type(quality_evidence) is not bool:
+        raise SpeechEngineError('quality_evidence muss bool sein')
+    # Do not alter the default transcribe invocation for other consumers.
+    quality_options = {'word_timestamps': True} if quality_evidence else {}
     segments_iter, info = (
         model.transcribe(
             str(path),
             language=language,
+            **quality_options,
+            hotwords=options.get("hotwords"),
+            initial_prompt=options.get("initial_prompt"),
             beam_size=int(
                 options.get(
                     "beam_size",
@@ -254,13 +344,10 @@ def _faster_whisper_transcribe(
             segment.text
         ).strip()
 
-        segments.append(
-            {
-                "start": segment_start,
-                "end": segment_end,
-                "text": text,
-            }
-        )
+        item = {"start": segment_start, "end": segment_end, "text": text}
+        if quality_evidence:
+            item.update(_segment_evidence(segment))
+        segments.append(item)
 
         if text:
             text_parts.append(text)
@@ -291,6 +378,7 @@ def _faster_whisper_transcribe(
     return {
         "engine": "faster_whisper",
         "model": model_name,
+        "model_cache": model_cache,
         "text": " ".join(
             text_parts
         ).strip(),

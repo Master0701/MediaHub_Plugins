@@ -516,20 +516,43 @@ def build_ai_node_plugin(key: str, source: Path) -> Path:
         temp_root = Path(tmp)
         package_root = temp_root / plugin_id
 
-        shutil.copytree(
-            source,
-            package_root,
-            ignore=shutil.ignore_patterns(
-                "__pycache__",
-                "*.pyc",
-                "*.pyo",
-                ".pytest_cache",
-                "*.before_*",
-                "*.bak",
-                "*.bak-*",
-                "*.backup",
-            ),
-        )
+        if key == "voice_assistant":
+            # Code-only release: never copy DEV manifests, test fixtures or models.
+            import stat
+            package_root.mkdir()
+            top = ("plugin.json", "plugin.py", "README.md", "CHANGELOG.md",
+                   "THIRD_PARTY_LICENSES.md", "requirements.txt", "LICENSE", "LICENSE.md")
+            paths = [source / name for name in top if (source / name).exists()]
+            core = source / "mediahub_voice_core"
+            if core.is_symlink() or getattr(core.lstat(), "st_file_attributes", 0) & 0x400:
+                raise RuntimeError("Unsafe Voice source directory")
+            paths += sorted(core.glob("*.py"))
+            required = {"plugin.json", "plugin.py", "README.md", "CHANGELOG.md",
+                        "THIRD_PARTY_LICENSES.md", "requirements.txt", "mediahub_voice_core/__init__.py"}
+            if not required.issubset({p.relative_to(source).as_posix() for p in paths}):
+                raise RuntimeError("Voice source incomplete")
+            for path in paths:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                    raise RuntimeError("Unsafe Voice source file: " + str(path))
+                dest = package_root / path.relative_to(source)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, dest)
+        else:
+            shutil.copytree(
+                source,
+                package_root,
+                ignore=shutil.ignore_patterns(
+                    "__pycache__",
+                    "*.pyc",
+                    "*.pyo",
+                    ".pytest_cache",
+                    "*.before_*",
+                    "*.bak",
+                    "*.bak-*",
+                    "*.backup",
+                ),
+            )
 
         # Windows-FFmpeg nur in SmolVLM2 einbetten.
         if source.name.lower() == "smolvlm2":
@@ -552,44 +575,96 @@ def build_ai_node_plugin(key: str, source: Path) -> Path:
 NULLTEST_SOURCE = ROOT / "tools" / "dev" / "plugin_nulltest"
 
 
+# Public version is deliberately independent of historical private fixture versions.
+PUBLIC_NULLTEST_VERSION = (1, 0, 29)
+PUBLIC_NULLTEST_SCRIPT = "MediaHub_Gemeinsamer_Nulltest_v1.0.29.ps1"
+PUBLIC_NULLTEST_FILES = {'MediaHub_Gemeinsamer_Nulltest_v1.0.29.ps1': 'd381cacde0cdab6369f158e0fff461a08a74e81b7d42db2ed368d29b4d93bfd1', 'README.md': '827249b721463efd0c30d6a199e5bb78bec3dd235e88d634ac1ce0dbb366da0c', 'RELEASE_NOTES.md': '541b8f42b9feab0d030463c6c5214515ed71ab96d6c358d7e57071ac9ce926f6'}
+
+
 def select_plugin_nulltest_source() -> tuple[tuple[int, int, int], Path]:
-    """Select the single highest-version nulltest; reject ambiguous variants."""
-    import re
+    script = NULLTEST_SOURCE / PUBLIC_NULLTEST_SCRIPT
+    if not script.is_file():
+        raise FileNotFoundError("Regulaerer Nulltest fehlt: " + str(script))
+    return PUBLIC_NULLTEST_VERSION, script
 
-    pattern = re.compile(
-        r"MediaHub_Gemeinsamer_Nulltest_v(\d+)\.(\d+)\.(\d+)(?:_.*)?\.ps1"
-    )
-    candidates = []
-    for path in NULLTEST_SOURCE.glob("MediaHub_Gemeinsamer_Nulltest_v*.ps1"):
-        match = pattern.fullmatch(path.name)
-        if match:
-            candidates.append((tuple(map(int, match.groups())), path))
-    if not candidates:
-        raise FileNotFoundError("Kein versioniertes Nulltest-Skript: " + str(NULLTEST_SOURCE))
 
-    highest = max(version for version, _ in candidates)
-    newest = [(version, path) for version, path in candidates if version == highest]
-    if len(newest) != 1:
-        raise RuntimeError(
-            "Mehrere Nulltest-Skripte mit Version " + ".".join(map(str, highest))
-            + "; bitte nur die aktuelle Variante dieser Version im Nulltest-Ordner belassen."
-        )
-    return newest[0]
+def plugin_nulltest_release_files(version: tuple[int, int, int], script: Path) -> dict[str, Path]:
+    """Return the complete, reviewed file inventory for the selected version."""
+    import stat
+    if version != PUBLIC_NULLTEST_VERSION or script.name != PUBLIC_NULLTEST_SCRIPT:
+        raise RuntimeError("Nur der regulaere Nulltest v1.0.29 ist paketierbar")
+    names = PUBLIC_NULLTEST_FILES
+    result = {}
+    for name, expected in names.items():
+        path = NULLTEST_SOURCE / name
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or path.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise RuntimeError("Unsafe nulltest source: " + name)
+        if expected and hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise RuntimeError("Nulltest source changed; review inventory: " + name)
+        result[name] = path
+    return result
+
+
+def verify_nulltest_archive(artifact: Path, version: tuple[int, int, int], script: Path) -> None:
+    files = plugin_nulltest_release_files(version, script)
+    with zipfile.ZipFile(artifact) as archive:
+        names = archive.namelist()
+        if len(names) != len(set(names)) or set(names) != set(files) or archive.testzip() is not None:
+            raise RuntimeError("Nulltest-Asset ZIP-Inhalt fehlerhaft.")
+        for name, source in files.items():
+            if archive.read(name) != source.read_bytes():
+                raise RuntimeError("Nulltest-Asset source mismatch: " + name)
+
+
+def _build_nulltest_archive(artifact: Path, version: tuple[int, int, int], script: Path) -> Path:
+    files = plugin_nulltest_release_files(version, script)
+    # Deterministic output; do not overwrite an existing different private candidate.
+    if artifact.exists():
+        verify_nulltest_archive(artifact, version, script)
+    else:
+        with zipfile.ZipFile(artifact, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, source in files.items():
+                info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(info, source.read_bytes())
+        verify_nulltest_archive(artifact, version, script)
+    create_sha256(artifact)
+    return artifact
+
+
+def build_plugin_nulltest_private_asset(output_dir: Path) -> Path:
+    """Retired historical development kit; no new private release assets."""
+    raise RuntimeError("Privater v1.0.36-Paketbau abgeloest durch regulaeren Nulltest v1.0.29")
+
+
+def build_voice_standalone_private_asset(candidate: Path, output_dir: Path) -> dict:
+    """Use the existing builder for the independent private Voice test kit."""
+    import importlib.util
+    module = importlib.util.spec_from_file_location("voice_standalone_kit", NULLTEST_SOURCE / "MediaHub_VoiceStandaloneKit.py")
+    helper = importlib.util.module_from_spec(module)
+    module.loader.exec_module(helper)
+    output_dir = Path(output_dir).resolve(strict=True)
+    if output_dir == ROOT.resolve() or output_dir.is_relative_to(ROOT.resolve()):
+        raise RuntimeError("Private standalone kit must be outside the plugin repository")
+    return helper.build(ROOT.parent, Path(candidate), output_dir / "MediaHub_Plugin_Nulltest_v1.0.36_STANDALONE_PRIVATE_DEV.zip")
 
 
 def build_plugin_nulltest_release_asset() -> Path:
-    """Package the selected nulltest and README using the versioned asset name."""
+    """Normal release path. Current Voice release gate remains mandatory."""
     version, script = select_plugin_nulltest_source()
-    readme = NULLTEST_SOURCE / "README.md"
-    if not readme.is_file():
-        raise FileNotFoundError("Nulltest-Quelldatei fehlt: " + str(readme))
-
+    if version >= (1, 0, 30):
+        import voice_release_gate
+        voice_release_gate.deny_private_nulltest(script.name)
+    # Preserve the old public packaging behaviour for existing versions.
+    files = plugin_nulltest_release_files(version, script)
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
     version_text = ".".join(map(str, version))
     artifact = RELEASE_DIR / f"MediaHub_Plugin_Nulltest_v{version_text}.zip"
     with zipfile.ZipFile(artifact, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.write(script, arcname=script.name)
-        archive.write(readme, arcname=readme.name)
+        for name, source in files.items():
+            archive.write(source, arcname=name)
+    verify_nulltest_archive(artifact, version, script)
     create_sha256(artifact)
     print(f"Nulltest-Asset erstellt ({script.name}): {artifact}")
     return artifact

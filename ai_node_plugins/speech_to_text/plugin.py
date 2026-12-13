@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -168,9 +169,20 @@ def _capabilities(
 def create_handler(
     context: dict[str, Any],
 ):
+    resource_manager = context.get("resource_manager")
+    stream_lock = threading.Lock()
+    stream = None
+    stream_key = None
+    closed = False
+    sleeping = False
+
     def handler(
-        request: dict[str, Any],
+        request: dict[str, Any], *, local_idle_seconds=None,
     ) -> dict[str, Any]:
+        # Trusted in-process keyword, never read from a dispatched payload.
+        if local_idle_seconds is not None and (type(local_idle_seconds) is not int or not 10 <= local_idle_seconds <= 3600):
+            raise ValueError('invalid local speech idle_seconds')
+        nonlocal stream, stream_key
         execution = request.get(
             "execution"
         )
@@ -223,6 +235,11 @@ def create_handler(
         ).strip().lower()
 
         if backend == "cuda":
+            if context.get("resource_manager") is not None:
+                selected = dict(selected)
+                selected["cuda_gpu_uuid"] = _runtime_bridge.resolve_cuda_uuid(
+                    selected.get("accelerator") or {}
+                )
             cuda_status = inspect_cuda_runtime()
 
             if not cuda_status.get("ready"):
@@ -240,13 +257,39 @@ def create_handler(
             / "runtime_runner.py"
         )
 
-        result = run_transcription(
-            runtime_python=runtime_python,
-            runner_path=runner_path,
-            input_path=input_path,
-            execution=selected,
-            options=options,
-        )
+        # Serialize both modes so a cached model cannot compete with
+        # a separate media transcription in this handler.
+        with stream_lock:
+            if closed or sleeping:
+                raise RuntimeError("Speech handler is shut down or sleeping.")
+            if options.get("reuse_model") is True:
+                key = (str(runtime_python), str(runner_path))
+                if stream is None or stream_key != key:
+                    if stream is not None:
+                        stream.close()
+                    stream = _runtime_bridge.ManagedSpeechStream(
+                        runtime_python, runner_path, idle_seconds=60,
+                        resource_manager=resource_manager,
+                    )
+                    stream_key = key
+                if local_idle_seconds is None:
+                    result = stream.transcribe(input_path, selected, options)
+                else:
+                    result = stream.transcribe(input_path, selected, options, idle_seconds=local_idle_seconds)
+            else:
+                if stream is not None:
+                    stream.release()
+                with _runtime_bridge.gpu_reservation(
+                    resource_manager, "mediahub.speech_to_text:oneshot",
+                    selected, options,
+                ):
+                    result = run_transcription(
+                        runtime_python=runtime_python,
+                        runner_path=runner_path,
+                        input_path=input_path,
+                        execution=selected,
+                        options=options,
+                    )
 
         return {
             "status": "completed",
@@ -258,13 +301,53 @@ def create_handler(
             "input": input_path,
         }
 
+    def voice_profile_check(backend):
+        # Trusted in-process capability probe; never load a model or install.
+        if backend not in ('auto', 'cpu', 'cuda'):
+            raise ValueError('invalid_voice_speech_backend')
+        mode = 'gpu' if backend == 'cuda' else backend
+        if not inspect_runtime().get('ready'):
+            raise RuntimeError('voice_speech_runtime_missing')
+        selected = choose_backend(execution={'mode': mode}, capabilities=_capabilities(context))
+        if selected['backend'] == 'cuda':
+            if resource_manager is None or not inspect_cuda_runtime().get('ready'):
+                raise RuntimeError('voice_speech_cuda_not_ready')
+        return {'backend': selected['backend'], 'inference_verified': False}
+
+    def shutdown():
+        nonlocal closed
+        with stream_lock:
+            closed = True
+            if stream is not None:
+                stream.close()
+
+    def sleep():
+        nonlocal sleeping
+        with stream_lock:
+            sleeping = True
+            if stream is not None:
+                stream.release()
+
+    def wake():
+        nonlocal sleeping
+        with stream_lock:
+            if not closed:
+                sleeping = False
+
+    handler.shutdown = shutdown
+    handler.sleep = sleep
+    handler.wake = wake
+    handler.voice_profile_check = voice_profile_check
     return handler
 
 
 def register(
     context: dict[str, Any],
+    handler=None,
 ) -> None:
     workers = context["workers"]
+    if handler is None:
+        handler = create_handler(context)
 
     workers.register(
         worker_id=(
@@ -276,9 +359,7 @@ def register(
         job_types=[
             "speech_to_text"
         ],
-        handler=create_handler(
-            context
-        ),
+        handler=handler,
         metadata={
             "plugin_id": context[
                 "plugin_id"
@@ -311,4 +392,25 @@ class MediaHubSpeechToTextPlugin:
         self,
         context: dict[str, Any],
     ) -> None:
-        register(context)
+        self.shutdown()
+        self._handler = create_handler(context)
+        try:
+            register(context, self._handler)
+        except Exception:
+            self.shutdown()
+            raise
+
+    def shutdown(self):
+        handler = getattr(self, "_handler", None)
+        if handler is not None:
+            handler.shutdown()
+
+    def sleep(self):
+        handler = getattr(self, "_handler", None)
+        if handler is not None:
+            handler.sleep()
+
+    def wake(self):
+        handler = getattr(self, "_handler", None)
+        if handler is not None:
+            handler.wake()

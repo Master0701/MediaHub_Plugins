@@ -1,4 +1,14 @@
-﻿# Changelog
+# Changelog
+
+## Integrationsstand 13.12.2026 (Release-Vorbereitung)
+
+- Voice Assistant 0.1.0, Interaktions-KI 0.1.16, Speech-to-Text 0.1.4 und Python Runtime 0.1.4: reguläre Quellen vorbereitet. Gemeinsamer Nulltest v1.0.29 mit festem Paketinventar und lokaler/GitHub-Auswahl übernommen. Alte private Tests sind keine Release-Assets.
+
+## v0.5.35 – Release-Vorbereitung
+
+- Sprachkette, Voice Assistant und Windows-Compute-Node-Anbindung; Zielversionen siehe RELEASE_NOTES_PENDING.md.
+- Voice-Namenssperre entfernt; Lizenz- und DEV-Artefakt-Prüfungen bleiben aktiv.
+- Gemeinsamer Nulltest v1.0.29 mit lokaler/GitHub-Quelle und Voice-Neustartprüfung im Quellcode übernommen; Windows-Abnahme offen.
 
 ## v0.5.5
 
@@ -28,4 +38,3 @@
 - SHA-256-Prüfsummen und internes Dateimanifest.
 - GitHub-Release-Workflow ohne Setup- oder Portable-Paket.
 - Kompatibilitätsbasis für MediaHub 1.0.3.
-

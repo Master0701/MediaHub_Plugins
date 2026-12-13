@@ -61,7 +61,8 @@ def _resolve_local_catalog() -> dict[str, str]:
             try:
                 result = subprocess.run(
                     ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-                    capture_output=True, text=True, timeout=8, check=False
+                    capture_output=True, text=True, timeout=8, check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 )
                 if result.returncode == 0 and result.stdout.strip():
                     profile = "cuda"

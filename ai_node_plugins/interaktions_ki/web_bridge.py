@@ -13,6 +13,7 @@ import re
 import os
 import sqlite3
 import threading
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -83,14 +84,51 @@ def _diag(event, request_id, **metadata):
 
 
 MAX_BODY = 1024 * 1024
+JARVIS_PHASES = ('off','armed','listening','transcribing','thinking','preparing','speaking','blocked','error','suspended','closed','busy','unavailable')
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+def jarvis_local_url(node_url):
+    """Never proxy a caller-supplied target or forward credentials to a remote host."""
+    try:
+        u=urllib.parse.urlsplit(node_url)
+        if (u.scheme=='http' and u.hostname in ('127.0.0.1','localhost') and u.port
+                and u.username is None and u.password is None and u.path in ('','/')
+                and not u.query and not u.fragment):
+            return 'http://127.0.0.1:'+str(u.port)+'/voice-settings'
+    except ValueError:
+        pass
+    return None
+
+def jarvis_visual(node_url):
+    url=jarvis_local_url(node_url)
+    if url is None: return None
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),_NoRedirect())
+    try:
+        with opener.open(url+'/live',timeout=.65) as response:
+            raw=response.read(4097)
+        if len(raw)>4096: return None
+        data=json.loads(raw)
+        phase=data.get('phase'); level=data.get('level')
+        if phase not in JARVIS_PHASES or type(level) is not int or not 0<=level<=100: return None
+        return {'phase':phase,'level':level if phase=='speaking' else 0}
+    except (OSError,ValueError,AttributeError):
+        return None
 
 class Bridge:
     def __init__(self, page, db, node_url, token):
         self.page = Path(page).read_bytes()
+        hud = Path(page).with_name('jarvis.html')
+        self.jarvis_page = hud.read_bytes() if hud.is_file() else None
         self.db = sqlite3.connect(str(db), check_same_thread=False)
         self.lock = threading.RLock()
         self.node_url = node_url.rstrip("/")
         self.token = token
+        self.voice_lock=threading.RLock()
+        self.voice_session=None
+        self.voice_closed=False
         with self.lock:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,title TEXT NOT NULL);
@@ -98,6 +136,125 @@ class Bridge:
                     role TEXT NOT NULL,content TEXT NOT NULL);
             """)
             self.db.commit()
+
+    def _voice_node(self, data, timeout=8):
+        url=jarvis_local_url(self.node_url)
+        if url is None: raise ValueError('voice_requires_loopback_node')
+        origin=url.rsplit('/',1)[0]
+        req=urllib.request.Request(url+'/chat',data=json.dumps(data).encode(),method='POST',
+            headers={'Content-Type':'application/json','Authorization':'Bearer '+self.token,'Origin':origin})
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),_NoRedirect())
+        with opener.open(req,timeout=timeout) as response:
+            raw=response.read(12*1024*1024+1)
+        if len(raw)>12*1024*1024: raise ValueError('voice_response_too_large')
+        result=json.loads(raw)
+        if not isinstance(result,dict): raise ValueError('invalid_voice_response')
+        return result
+
+    def _voice_snapshot(self):
+        s=self.voice_session
+        if s is None: return {'running':False,'mode':'off','chat_id':None,'revision':0,'generation':None,'error':''}
+        return {k:s[k] for k in ('running','mode','chat_id','revision','generation','error','finished','last_result')}
+
+    def _voice_history(self, cid):
+        # Same bounds as the local Node endpoint. Only this chat, in DB order.
+        with self.lock:
+            rows=self.db.execute('SELECT role,content FROM messages WHERE chat_id=? AND role IN (?,?) ORDER BY rowid DESC LIMIT 12',(cid,'user','assistant')).fetchall()
+        messages=[]; used=0
+        for role,content in rows:
+            if not isinstance(content,str) or not content.strip(): break
+            size=len(content.encode('utf-8'))
+            if used+size>2000: break
+            messages.append({'role':role,'content':content}); used+=size
+        return list(reversed(messages))
+
+    def _voice_collect(self, s, action='poll'):
+        request={'action':action,'session':s['id'],'after':s['revision']}
+        if action=='poll': request['history']=self._voice_history(s['chat_id'])
+        data=self._voice_node(request,timeout=90 if action=='stop' else 8)
+        if data.get('matched') is False:
+            if s.get('uncertain'):
+                raise RuntimeError('start_outcome_uncertain')
+            s.update(running=False,finished=True,error='Sprachsitzung nicht mehr vorhanden.'); return
+        if data.get('matched') is not True or type(data.get('running')) is not bool or not isinstance(data.get('events'),list) or len(data['events'])>64:
+            raise ValueError('invalid_voice_session_response')
+        s['uncertain']=False
+        cursor=s['revision']; rows=[]
+        for event in data['events']:
+            if not isinstance(event,dict) or type(event.get('seq')) is not int or event['seq']!=cursor+1:
+                raise ValueError('invalid_voice_sequence')
+            text,answer=event.get('text'),event.get('answer')
+            if not all(isinstance(x,str) and x.strip() and len(x)<=16000 for x in (text,answer)):
+                raise ValueError('invalid_voice_turn')
+            cursor+=1
+            for role,content in (('user',text),('assistant',answer)):
+                rows.append(('voice-'+s['id']+'-'+str(cursor)+'-'+role,s['chat_id'],role,content))
+        with self.lock, self.db:
+            if not self.db.execute('SELECT 1 FROM chats WHERE id=?',(s['chat_id'],)).fetchone():
+                raise ValueError('bound_chat_missing')
+            self.db.executemany('INSERT OR IGNORE INTO messages(id,chat_id,role,content) VALUES(?,?,?,?)',rows)
+        # Do not acknowledge until the entire pair is durably stored.
+        s.update(revision=cursor,running=data['running'],last_result=str(data.get('last_result',''))[:100],error='')
+        # One more poll acknowledges the last completed batch after stop.
+        if not data['running'] and not rows: s['finished']=True
+
+    def _voice_loop(self, session):
+        while True:
+            with self.voice_lock:
+                if self.voice_closed or self.voice_session is not session or session['finished']: return
+                try: self._voice_collect(session)
+                except Exception: session['error']=('Start unbestätigt; bei Bedarf lokal stoppen und Node neu starten.' if session.get('uncertain') else 'Sprachdienst nicht erreichbar; Chat-Zuordnung bleibt erhalten.')
+            time.sleep(.5)
+
+    def voice_control(self, body):
+        with self.voice_lock:
+            action=body.get('action')
+            if self.voice_closed: return 503,{'error':'voice_bridge_closed'}
+            if action=='status' and set(body)=={'action'}: return 200,self._voice_snapshot()
+            if action=='start' and set(body)=={'action','mode','chat_id'} and body.get('mode') in ('manual','wake'):
+                if self.voice_session is not None and not self.voice_session['finished']:
+                    return 409,{'error':'Sprachbetrieb bereits aktiv oder Abschluss ausstehend.'}
+                cid=body['chat_id']
+                if not isinstance(cid,str): return 400,{'error':'invalid_chat_id'}
+                with self.lock:
+                    if not self.db.execute('SELECT 1 FROM chats WHERE id=?',(cid,)).fetchone(): return 404,{'error':'Chat nicht gefunden'}
+                s={'id':uuid.uuid4().hex,'chat_id':cid,'mode':body['mode'],'running':True,'revision':0,'generation':uuid.uuid4().hex,'error':'','finished':False,'last_result':'starting','uncertain':False}
+                self.voice_session=s
+                try:
+                    if self._voice_node({'action':'start','session':s['id'],'mode':s['mode'],'history':self._voice_history(cid)},timeout=90).get('accepted') is not True: raise ValueError('start_not_confirmed')
+                except urllib.error.HTTPError as exc:
+                    # Explicit refusal by Node. No retry or browser fallback.
+                    if exc.code in (400,401,403,404,409,503):
+                        try: reason=str(json.loads(exc.read(4096)).get('error','Start abgewiesen'))[:500]
+                        except Exception: reason='Start abgewiesen'
+                        s.update(running=False,finished=True,error=reason)
+                        return 409,{'error':reason}
+                    s['error']='Start nicht bestätigt.';s['uncertain']=True
+                except Exception: s['error']='Start nicht bestätigt.';s['uncertain']=True
+                threading.Thread(target=self._voice_loop,args=(s,),daemon=True,name='mediahub-chat-voice').start()
+                return (200 if not s['error'] else 503),(self._voice_snapshot() if not s['error'] else {'error':s['error']})
+            if action=='stop' and set(body)=={'action'}:
+                s=self.voice_session
+                if s and not s['finished']:
+                    try:
+                        self._voice_collect(s,'stop')
+                        if s['running']: raise RuntimeError('stop_not_confirmed')
+                        if not s['finished']: self._voice_collect(s)
+                    except Exception:
+                        s['error']='Stopp oder Chat-Abschluss nicht bestätigt.'
+                        return 409,{'error':s['error']}
+                return 200,self._voice_snapshot()
+            return 400,{'error':'invalid_voice_control'}
+
+    def close_voice(self):
+        # Called while the Node API is still reachable, if possible.
+        with self.voice_lock:
+            try:
+                s=self.voice_session
+                if s and not s['finished']:
+                    self._voice_collect(s,'stop')
+                    if not s['finished']: self._voice_collect(s)
+            finally: self.voice_closed=True
 
     def node(self, path, method="GET", data=None):
         headers = {"Authorization": "Bearer " + self.token}
@@ -292,6 +449,42 @@ class Bridge:
 
             def _dispatch(self, method, path, body):
                 parts = [urllib.parse.unquote(x) for x in path.strip("/").split("/")]
+                if path == '/api/jarvis/chat':
+                    host=self.headers.get_all('Host') or []
+                    origin=self.headers.get_all('Origin') or []
+                    if (method!='POST' or lan_host or self.client_address[0] not in ('127.0.0.1','::1')
+                            or len(host)!=1 or origin!=['http://'+host[0]]
+                            or self.headers.get('Sec-Fetch-Site')=='cross-site'):
+                        return self.reply(403,{'error':'local_origin_required'})
+                    code,result=bridge.voice_control(body)
+                    return self.reply(code,result)
+                if path == '/jarvis-hud':
+                    if (method != 'GET' or lan_host or self.client_address[0] not in ('127.0.0.1','::1')
+                            or self.headers.get('Sec-Fetch-Site')=='cross-site' or bridge.jarvis_page is None):
+                        return self.reply(404, {'error':'local_only'})
+                    self.send_response(200)
+                    self.send_header('Content-Type','text/html; charset=utf-8')
+                    self.send_header('Content-Security-Policy',"default-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'")
+                    self.send_header('Cache-Control','no-store')
+                    self.send_header('Content-Length',str(len(bridge.jarvis_page)))
+                    self.end_headers()
+                    return self.wfile.write(bridge.jarvis_page)
+                if path in ("/api/jarvis/live", "/jarvis-settings"):
+                    if (method != "GET" or lan_host or self.client_address[0] not in ('127.0.0.1','::1')
+                            or self.headers.get('Sec-Fetch-Site')=='cross-site'):
+                        return self.reply(404, {"error":"local_only"})
+                    visual=jarvis_visual(bridge.node_url)
+                    if visual is None:
+                        return self.reply(503, {"error":"voice_plugin_unavailable"})
+                    if path=="/api/jarvis/live":
+                        return self.reply(200,visual)
+                    self.send_response(303)
+                    self.send_header('Location',jarvis_local_url(bridge.node_url))
+                    self.send_header('Cache-Control','no-store')
+                    self.send_header('Referrer-Policy','no-referrer')
+                    self.send_header('Content-Length','0')
+                    self.end_headers()
+                    return
                 if path == "/v1/models" and method == "GET":
                     return self.reply(200, {"object": "list", "data": [{
                         "id": "mediahub-interaktions-ki", "object": "model", "created": 0,
@@ -445,6 +638,95 @@ class Bridge:
                     if method == "POST" and body.get("action") == "enable" and type(body.get("enabled")) is bool:
                         return self.reply(200, {"enabled": api_key.set_enabled(body["enabled"])})
                     return self.reply(400, {"error": "Ungueltige Verwaltungsaktion"})
+                if path == "/api/speech/transcribe" and method == "POST":
+                    # Audio is accepted only through the authenticated same-origin chat bridge.
+                    mode = body.get("mode", "gpu")
+                    if mode not in ("cpu", "gpu"):
+                        return self.reply(400, {"error": "Unbekannter Speech-Modus"})
+                    model = body.get("model", "small" if mode == "cpu" else "medium")
+                    hotwords = body.get("hotwords", "Jarvis, MediaHub, ioBroker, Python")
+                    if not isinstance(hotwords, str) or len(hotwords) > 500:
+                        return self.reply(400, {"error": "Ungueltige Wortvorgaben"})
+                    reuse = body.get("reuse_model", True)
+                    vad = body.get("vad_filter", True)
+                    if not isinstance(reuse, bool) or not isinstance(vad, bool):
+                        return self.reply(400, {"error": "Ungueltige Speech-Optionen"})
+                    if not isinstance(model, str) or model not in ("small", "medium", "large-v3", "turbo"):
+                        return self.reply(400, {"error": "Unbekanntes Sprachmodell"})
+                    encoded = body.get("audio_base64")
+                    if not isinstance(encoded, str) or len(encoded) > 950000:
+                        return self.reply(413, {"error": "Audioaufnahme zu gross (maximal 20 Sekunden)"})
+                    try:
+                        audio = base64.b64decode(encoded, validate=True)
+                    except (ValueError, base64.binascii.Error):
+                        return self.reply(400, {"error": "Ungueltige Audiodaten"})
+                    if not (44 <= len(audio) <= 700000 and audio[:4] == b"RIFF" and audio[8:12] == b"WAVE"):
+                        return self.reply(400, {"error": "Nur kurze WAV-Aufnahmen werden akzeptiert"})
+                    # WAV-PCM-Pruefung ohne das optionale Python-Modul wave.
+                    # RIFF-Chunks koennen Zusatzfelder vor dem PCM-Datenblock enthalten.
+                    offset = 12
+                    fmt = None
+                    data_size = None
+                    while offset + 8 <= len(audio):
+                        chunk_id = audio[offset:offset + 4]
+                        chunk_size = int.from_bytes(audio[offset + 4:offset + 8], "little")
+                        start = offset + 8
+                        end = start + chunk_size
+                        if end > len(audio):
+                            return self.reply(400, {"error": "Beschaedigte WAV-Aufnahme"})
+                        if chunk_id == b"fmt ":
+                            if chunk_size < 16:
+                                return self.reply(400, {"error": "Beschaedigte WAV-Formatdaten"})
+                            fmt = audio[start:start + 16]
+                        elif chunk_id == b"data":
+                            data_size = chunk_size
+                        offset = end + (chunk_size & 1)
+                    if fmt is None or data_size is None:
+                        return self.reply(400, {"error": "WAV-Format oder Audiodaten fehlen"})
+                    audio_format = int.from_bytes(fmt[0:2], "little")
+                    channels = int.from_bytes(fmt[2:4], "little")
+                    sample_rate = int.from_bytes(fmt[4:8], "little")
+                    byte_rate = int.from_bytes(fmt[8:12], "little")
+                    block_align = int.from_bytes(fmt[12:14], "little")
+                    bits_per_sample = int.from_bytes(fmt[14:16], "little")
+                    if (audio_format != 1 or channels != 1 or sample_rate != 16000 or
+                            bits_per_sample != 16 or block_align != 2 or byte_rate != 32000 or
+                            data_size == 0 or data_size > 640000 or data_size % 2):
+                        return self.reply(400, {"error": "Erwartet: PCM-WAV, 16 kHz, Mono, 16 Bit, maximal 20 Sekunden"})
+                    audio_path = None
+                    try:
+                        with tempfile.NamedTemporaryFile(prefix="mediahub_mic_", suffix=".wav", delete=False) as tmp:
+                            audio_path = tmp.name
+                            tmp.write(audio)
+                        created = bridge.node("/jobs", "POST", {
+                            "job_type": "speech_to_text",
+                            "payload": {"input": audio_path, "options": {
+                                "language": "de", "model": model,
+                                "compute_type": "int8" if mode == "cpu" else "float16",
+                                "reuse_model": reuse, "vad_filter": vad,
+                                "hotwords": hotwords.strip() or None}},
+                            "execution": {"mode": mode}})
+                        job_id = created.get("id") or created.get("job_id")
+                        if not job_id:
+                            return self.reply(502, {"error": "Speech-Job ohne ID"})
+                        finished = bridge.node("/jobs/" + urllib.parse.quote(str(job_id), safe="") + "/execute", "POST", {})
+                        if finished.get("status") != "completed":
+                            return self.reply(502, {"error": "Spracherkennung fehlgeschlagen: " + str(finished.get("error"))[:250]})
+                        result = finished.get("result") or {}
+                        if result.get("worker_id") != "mediahub.speech_to_text.worker":
+                            return self.reply(502, {"error": "Unerwarteter Speech-Worker"})
+                        output = result.get("output") or {}
+                        transcription = output.get("transcription") or {}
+                        recognized = transcription.get("text")
+                        if not isinstance(recognized, str):
+                            return self.reply(502, {"error": "Speech-Worker lieferte keinen Text"})
+                        return self.reply(200, {"text": recognized.strip(), "language": transcription.get("language")})
+                    finally:
+                        if audio_path is not None:
+                            try:
+                                os.unlink(audio_path)
+                            except OSError:
+                                pass
                 if path == "/api/status" and method == "GET":
                     try:
                         health = bridge.node("/health")
@@ -479,7 +761,10 @@ class Bridge:
                                 bridge.db.commit()
                             return self.reply(200, {"id":cid,"title":title})
                         if method == "DELETE":
-                            with bridge.lock:
+                            with bridge.voice_lock, bridge.lock:
+                                s=bridge.voice_session
+                                if s and not s['finished'] and s['chat_id']==cid:
+                                    return self.reply(409,{'error':'Sprachbetrieb dieses Chats zuerst stoppen.'})
                                 bridge.db.execute("DELETE FROM messages WHERE chat_id=?", (cid,))
                                 bridge.db.execute("DELETE FROM chats WHERE id=?", (cid,))
                                 bridge.db.commit()
@@ -550,6 +835,9 @@ def main():
     print("Lokale Weboberflaeche: http://127.0.0.1:%d/" % args.port,flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
-    finally: server.server_close()
+    finally:
+        server.server_close()
+        try: bridge.close_voice()
+        except Exception: logging.warning('Local voice shutdown not confirmed')
 
 if __name__=="__main__": main()

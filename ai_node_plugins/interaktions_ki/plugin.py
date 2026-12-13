@@ -16,7 +16,8 @@ from typing import Any
 
 # Der Compute-Node stellt den Plugin-Pfad nur waehrend des Ladens bereit.
 # Daher Hilfsmodule jetzt laden, nicht erst beim ersten Chat-Auftrag.
-from auto_server import ensure_running, backend_evidence, stop_owned, configured_mode, owned_cpu_process, inference_checkpoint, inference_completion
+from interaktions_voice_server import VoiceProfileSession, select_profile, voice_server
+from auto_server import ensure_running, backend_evidence, stop_owned, configured_mode, configured_context_tokens, owned_cpu_process, inference_checkpoint, inference_completion, ManagedCudaSession
 import tool_protocol
 import uuid
 
@@ -222,6 +223,8 @@ _TOOL_GROUPS = (
      {"get_states", "search_objects", "get_object"}),
     (r"geraet|gerät|device|raum|räume|zimmer|room|funktion|function",
      {"list_devices", "search_objects", "get_states", "list_rooms", "list_functions", "get_object"}),
+    (r"(?<![a-z])(?:led|licht|lampe|beleuchtung|leuchte|schalt|einschalt|ausschalt|anmachen|ausmachen|mach(?:e)?\s+.+\s+(?:an|aus))(?![a-z])",
+     {"search_objects", "get_object", "get_states", "list_devices", "set_state", "set_states"}),
     (r"histor|verlauf|statistik", {"history_query", "search_objects", "get_states"}),
     (r"skript|script|automat", {"list_scripts", "get_script", "search_objects", "get_states"}),
     (r"datei|file|ordner", {"read_file", "list_files", "file_exists"}),
@@ -263,7 +266,7 @@ def _routing_schema(tools):
 
 
 def create_handler(context: dict[str, Any]):
-    def run(request: dict[str, Any], diagnostic_id=None, *, expanded=False, load_all=False, deadline=None) -> dict[str, Any]:
+    def run(request: dict[str, Any], diagnostic_id=None, *, expanded=False, load_all=False, deadline=None, gpu_session=None) -> dict[str, Any]:
         if not isinstance(request, dict):
             raise ValueError("Job muss ein Objekt sein")
         payload = request.get("payload") or {}
@@ -374,7 +377,12 @@ def create_handler(context: dict[str, Any]):
             # plugin_path is <runtime>/plugins/<plugin-id>; no global env required.
             plugin_path = context.get("plugin_path")
             runtime_root = plugin_path.resolve().parent.parent if plugin_path else None
-            ensure_running(endpoint, runtime_root=runtime_root)
+            if gpu_session is not None:
+                gpu_session.ensure(endpoint)
+                if isinstance(gpu_session, VoiceProfileSession):
+                    endpoint = gpu_session.voice_endpoint
+            else:
+                ensure_running(endpoint, runtime_root=runtime_root)
         except Exception as exc:
             _diag("model_start_failed", diagnostic_id, cause="runtime_start")
             raise OfflineLLMError(f"Automatischer llama-server-Start fehlgeschlagen: {exc}") from exc
@@ -390,10 +398,10 @@ def create_handler(context: dict[str, Any]):
                   conversation_bytes=sum(len(json.dumps(m, ensure_ascii=False).encode("utf-8"))
                                          for m in messages if m["role"] != "system"))
         req = urllib.request.Request(endpoint + "/v1/chat/completions", data=data, headers={"Content-Type": "application/json"}, method="POST")
-        checkpoint = inference_checkpoint()
+        checkpoint = None if isinstance(gpu_session, VoiceProfileSession) else inference_checkpoint()
         transport_started = time.monotonic()
         if deadline is None:
-            remaining = 210 if configured_mode(runtime_root) == "cpu" else 120
+            remaining = 210 if (gpu_session.mode if isinstance(gpu_session, VoiceProfileSession) else configured_mode(runtime_root)) == "cpu" else 120
             deadline = transport_started + remaining
         else:
             remaining = deadline - time.monotonic()
@@ -461,7 +469,7 @@ def create_handler(context: dict[str, Any]):
                         "Keep all existing permissions and confirmation rules. Do not claim a tool result before receiving one."})
                     correction["messages"] = corrected_messages
                     _diag("native_format_correction", diagnostic_id, tool_name=_diag_name(candidate), attempt=1)
-                    output = run(dict(request, payload=correction), diagnostic_id, expanded=True, deadline=deadline)
+                    output = run(dict(request, payload=correction), diagnostic_id, expanded=True, deadline=deadline, gpu_session=gpu_session)
                     output["usage"] = {k: result.get("usage", {}).get(k, 0) + output.get("usage", {}).get(k, 0)
                                        for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
                     return output
@@ -488,18 +496,18 @@ def create_handler(context: dict[str, Any]):
             _diag("tool_routing", diagnostic_id, offered_count=len(payload.get("tools", [])),
                   selected_count=len(payload.get("tools", [])), expansion=True)
             output = run(dict(request, payload=expanded_payload), diagnostic_id,
-                         expanded=True, load_all=True, deadline=deadline)
+                         expanded=True, load_all=True, deadline=deadline, gpu_session=gpu_session)
             # Usage includes both internal model rounds, not just the final one.
             output["usage"] = {k: result.get("usage", {}).get(k, 0) + output.get("usage", {}).get(k, 0)
                                for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
             return output
-        evidence = backend_evidence(endpoint)
+        evidence = gpu_session.evidence() if isinstance(gpu_session, VoiceProfileSession) else backend_evidence(endpoint)
         return {"status": "completed", "engine": "llama.cpp", "text": answer,
                 "message": message, "tool_calls": message.get("tool_calls", []),
                 "finish_reason": finish_reason,
                 "usage": result.get("usage", {}), "provider": "local_llama_server",
                 **evidence}
-    def admitted_run(request, diagnostic_id=None):
+    def admitted_run(request, diagnostic_id=None, *, local_idle_seconds=None, local_voice_profile=None):
         global _cpu_uncertain, _cpu_uncertain_process, _cpu_uncertain_checkpoint
         plugin_path = context.get("plugin_path")
         root = plugin_path.resolve().parent.parent if plugin_path else None
@@ -508,6 +516,17 @@ def create_handler(context: dict[str, Any]):
         except Exception as exc:
             _diag("model_start_failed", diagnostic_id, cause="runtime_start")
             raise OfflineLLMError(f"Automatischer llama-server-Start fehlgeschlagen: {exc}") from exc
+        manager = context.get("resource_manager")
+        if local_voice_profile is not None:
+            selected = voice_profile_check(*local_voice_profile)
+            if not selected['shared_standard']:
+                with voice_server.session(root, manager, selected['backend'], selected['context_tokens'],
+                                          local_idle_seconds if local_idle_seconds is not None else 300) as session:
+                    return run(request, diagnostic_id, gpu_session=session)
+        if profile == "cuda" and manager is not None:
+            policy = {} if local_idle_seconds is None else {"idle_seconds": local_idle_seconds}
+            with ManagedCudaSession(manager, root, **policy) as session:
+                return run(request, diagnostic_id, gpu_session=session)
         if profile != "cpu":
             return run(request, diagnostic_id)
         if not _cpu_admission.acquire(blocking=False):
@@ -538,18 +557,31 @@ def create_handler(context: dict[str, Any]):
         finally:
             _cpu_admission.release()
 
-    def handler(request):
+    def voice_profile_check(backend, context_tokens):
+        plugin_path = context.get('plugin_path')
+        root = plugin_path.resolve().parent.parent if plugin_path else None
+        return select_profile(root, context.get('resource_manager'), backend, context_tokens)
+
+    def handler(request, *, local_idle_seconds=None, local_voice_profile=None):
+        # Profile is an in-process keyword, never taken from public JSON.
+        if local_voice_profile is not None:
+            voice_profile_check(*local_voice_profile)
+
+        # In-process only. Never read a retention policy from remote JSON.
+        if local_idle_seconds is not None and (type(local_idle_seconds) is not int or not 10 <= local_idle_seconds <= 3600):
+            raise ValueError('invalid local llama idle_seconds')
         if not _diag_enabled():
-            return admitted_run(request)
+            return admitted_run(request, local_idle_seconds=local_idle_seconds, local_voice_profile=local_voice_profile)
         payload = request.get("payload") if isinstance(request, dict) else None
         candidate = payload.get("_mediahub_diag_request") if isinstance(payload, dict) else None
         diagnostic_id = candidate if isinstance(candidate, str) and re.fullmatch(r"[0-9a-f]{32}", candidate) else uuid.uuid4().hex
         try:
-            return admitted_run(request, diagnostic_id)
+            return admitted_run(request, diagnostic_id, local_idle_seconds=local_idle_seconds, local_voice_profile=local_voice_profile)
         except Exception as exc:
             _diag("worker_error", diagnostic_id, cause="worker_validation_error; see preceding events" if isinstance(exc, ValueError)
                   else "worker_failure; see preceding model events")
             raise
+    handler.voice_profile_check = voice_profile_check
     return handler
 
 
@@ -569,8 +601,14 @@ class MediaHubInteraktionsKIPlugin:
 
     def sleep(self) -> None:
         """Release only a llama process started by this plugin."""
-        stop_owned()
+        try:
+            voice_server.stop()
+        finally:
+            stop_owned()
 
     def shutdown(self) -> None:
         """Stop only this plugin's owned llama process."""
-        stop_owned()
+        try:
+            voice_server.stop()
+        finally:
+            stop_owned()

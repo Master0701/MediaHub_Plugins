@@ -103,5 +103,37 @@ def main() -> int:
         return 1
 
 
+def stream_main() -> int:
+    """Serve sequential JSON-line requests until stdin closes."""
+    from contextlib import redirect_stdout
+
+    output = sys.stdout
+    with redirect_stdout(sys.stderr):
+        engine = load_engine()
+        for raw in sys.stdin:
+            try:
+                request = json.loads(raw)
+                action = request.get("action", "transcribe")
+                if action == "clear_model_cache":
+                    engine.clear_model_cache()
+                    result = {"cache_cleared": True}
+                elif action == "transcribe":
+                    result = engine.transcribe(
+                        input_path=request["input_path"],
+                        execution=dict(request.get("execution") or {}),
+                        options=dict(request.get("options") or {}),
+                    )
+                else:
+                    raise ValueError("Unknown speech stream action")
+                response = {"ok": True, "result": result}
+            except Exception as exc:
+                response = {"ok": False, "error": {
+                    "type": type(exc).__name__, "message": str(exc),
+                }}
+            output.write(json.dumps(response, ensure_ascii=False) + "\n")
+            output.flush()
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(stream_main() if sys.argv[1:] == ["--stream"] else main())

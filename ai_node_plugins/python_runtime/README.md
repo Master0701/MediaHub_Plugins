@@ -1,5 +1,13 @@
 # MediaHub Python Runtime (Windows Compute Node)
 
+## 0.1.4 – Release-Vorbereitung
+
+- Normaler Installationsablauf verwendet den bestehenden SHA256-geprueften MediaHub_Tools-Download.
+- Expliziter lokaler Nulltest nutzt weiterhin ausschliesslich den verifizierten lokalen Katalog.
+- CPython-Archiv 3.12.10 und bestehende Installation unveraendert.
+- Neuer Release-Build und Online-Abnahme stehen noch aus.
+
+
 Gemeinsame portable Python-3.12.10-x64-Basis fuer SmolVLM2, GLiNER und Speech-to-Text.
 
 ## Entwicklungsstand

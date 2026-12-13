@@ -33,9 +33,17 @@ def server_health(port: int, timeout: float = 1.0) -> dict:
         return {"reachable": False, "error": str(exc)}
 
 
+class LaunchCleanupError(RuntimeError):
+    """Startup failed and the child could not be confirmed stopped."""
+    def __init__(self, process):
+        super().__init__('llama-server startup cleanup not confirmed')
+        self.process = process
+
+
 def launch_foreground(plan: dict, *, confirmed: bool = False,
                       popen=subprocess.Popen, health=server_health,
-                      startup_seconds: float = 30, log_path: str | None = None) -> dict:
+                      startup_seconds: float = 30, log_path: str | None = None,
+                      environment: dict[str, str] | None = None) -> dict:
     """Run only an approved local plan; never silently replace another server."""
     if not confirmed:
         raise PermissionError("Start abgelehnt: --confirm-start erforderlich")
@@ -54,10 +62,12 @@ def launch_foreground(plan: dict, *, confirmed: bool = False,
         log_file = Path(log_path)
         log_file.parent.mkdir(parents=True, exist_ok=True)
         log_handle = log_file.open("wb")
+    process_options = {"env": environment} if environment is not None else {}
     try:
         proc = popen(args, stdin=subprocess.DEVNULL,
                      stdout=log_handle if log_handle else subprocess.DEVNULL,
-                     stderr=subprocess.STDOUT if log_handle else subprocess.DEVNULL)
+                     stderr=subprocess.STDOUT if log_handle else subprocess.DEVNULL,
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **process_options)
     finally:
         if log_handle is not None:
             log_handle.close()
@@ -74,7 +84,12 @@ def launch_foreground(plan: dict, *, confirmed: bool = False,
             time.sleep(0.25)
         raise TimeoutError("llama-server innerhalb des Startlimits nicht erreichbar")
     except BaseException:
-        stop_process(proc)
+        try:
+            stop_process(proc)
+            if proc.poll() is None:
+                raise RuntimeError('llama-server stop not confirmed')
+        except Exception as cleanup_error:
+            raise LaunchCleanupError(proc) from cleanup_error
         raise
 
 

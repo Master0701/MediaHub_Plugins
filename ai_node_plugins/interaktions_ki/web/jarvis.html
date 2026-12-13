@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MediaHub – J.A.R.V.I.S.</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:#131821;color:#e7eef9;font:15px Segoe UI,Arial,sans-serif;display:flex;flex-direction:column}
+.jarvis-panel{--accent:#48c7ff;flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:12px;overflow:auto;background:radial-gradient(ellipse at center,#1c344b,#131821 72%)}
+.jarvis-orb{display:block;width:min(94vw,68vh,440px);height:auto;aspect-ratio:320/280;flex:none}.jarvis-name{color:#d7efff;font-size:clamp(16px,5vw,25px);letter-spacing:7px}.jarvis-state{font-size:13px;color:var(--accent);margin-top:10px}.jarvis-sub,.hud-footer{font-size:11px;color:#92a7bb;text-align:center;padding:5px}.jarvis-panel[data-state="listening"],.jarvis-panel[data-state="armed"]{--accent:#45e8cf}.jarvis-panel[data-state="thinking"],.jarvis-panel[data-state="transcribing"],.jarvis-panel[data-state="preparing"],.jarvis-panel[data-state="busy"]{--accent:#a1b5ff}.jarvis-panel[data-state="error"],.jarvis-panel[data-state="blocked"]{--accent:#ed9090}.jarvis-panel[data-state="suspended"],.jarvis-panel[data-state="closed"],.jarvis-panel[data-state="unavailable"]{--accent:#7395b2}
+</style></head><body><section id="jarvisPanel" class="jarvis-panel" data-state="unavailable" aria-label="Jarvis Status"><canvas id="jarvisSpokes" class="jarvis-orb" width="640" height="560" aria-hidden="true"></canvas><div><div class="jarvis-name">J.A.R.V.I.S.</div><div class="jarvis-state" id="jarvisState" role="status" aria-live="polite">Status wird geprüft …</div><div class="jarvis-sub" id="jarvisSource">MediaHub · Sprachassistent</div></div></section><div class="hud-footer">MediaHub · Separates Sprachfenster</div><script>
+'use strict';
+(()=>{
+ const panel=document.getElementById('jarvisPanel'),label=document.getElementById('jarvisState'),source=document.getElementById('jarvisSource'),canvas=document.getElementById('jarvisSpokes'),ctx=canvas.getContext('2d');
+ const names={off:'Bereit · Mikrofon aus',armed:'Warte auf Aktivierungswort',listening:'Höre zu',transcribing:'Spracherkennung',thinking:'Denke nach',preparing:'Bereite Sprachausgabe vor',speaking:'Jarvis spricht',blocked:'Blockiert',error:'Fehler',suspended:'Sleep',closed:'Beendet',busy:'Node beschäftigt',unavailable:'Sprachdienst nicht verfügbar'};
+
+ let chatPhase='off',chatLevel=0,chatLast=0;
+ let channel=null;
+ try{channel=new BroadcastChannel('mediahub-jarvis-visual-v1');channel.onmessage=e=>{const d=e.data;if(!d||!['thinking','transcribing','listening','armed'].includes(d.phase)||!Number.isInteger(d.level)||d.level<0||d.level>100)return;chatPhase=d.phase;chatLevel=d.level;chatLast=performance.now();};}catch{}
+ let nodePhase='unavailable',nodeLevel=0,last=0,epoch=0,stopped=false,pollTimer,frameTimer,controller=null,smooth=0,previous=0,rotation=0;
+ const local=location.protocol==='http:'&&['127.0.0.1','localhost'].includes(location.hostname);
+ const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+ function paint(ms){if(stopped||document.hidden)return;
+   const fresh=last>0&&performance.now()-last<1800;
+   let phase=fresh?nodePhase:'unavailable',level=fresh?nodeLevel:0,origin='Lokaler Node';
+   if(['off','unavailable','closed'].includes(phase)&&chatLast>0&&performance.now()-chatLast<1000){phase=chatPhase;level=chatLevel;origin='Chat';}
+   if(!fresh&&origin==='Lokaler Node')origin='Node-Status nicht erreichbar';
+   panel.dataset.state=phase;panel.dataset.level=String(level);if(label.textContent!==(names[phase]||names.unavailable))label.textContent=names[phase]||names.unavailable;if(source.textContent!==origin)source.textContent=origin;
+   const dt=previous?Math.min(.1,(ms-previous)/1000):0;previous=ms;const quiet=['suspended','closed','unavailable','error','blocked'].includes(phase);
+   const active=['listening','armed','thinking','transcribing','preparing','speaking','busy'].includes(phase);
+   const target=phase==='speaking'?Math.min(1,level/100*2.5):0;
+   smooth=quiet?0:smooth+(target-smooth)*Math.min(1,dt*12);
+   if(!quiet&&!reduced.matches)rotation+=dt*(phase==='speaking'?1.5:active?.65:.12);
+   const t=reduced.matches||quiet?0:rotation;
+   const a=phase==='speaking'?smooth:phase==='listening'?.15:phase==='armed'?.08:active?.1:.035;
+   if(ctx){ctx.setTransform(2,0,0,2,0,0);ctx.clearRect(0,0,320,280);ctx.save();ctx.translate(160,140);
+   const col=['listening','armed'].includes(phase)?'#45e8cf':['thinking','transcribing','preparing','busy'].includes(phase)?'#a1b5ff':['error','blocked'].includes(phase)?'#ed9090':quiet?'#7395b2':'#48c7ff';
+   ctx.strokeStyle=col;ctx.shadowColor=col;ctx.shadowBlur=9;
+   function ring(r,w,start,end,alpha){ctx.globalAlpha=alpha;ctx.lineWidth=w;ctx.beginPath();ctx.arc(0,0,r,start,end);ctx.stroke();}
+   ring(121,1,0,Math.PI*2,.25);ring(103,1,0,Math.PI*2,.4);ring(72,1,0,Math.PI*2,.4);
+   for(let i=0;i<8;i++){const angle=i*Math.PI/4+t*.27;ring(113,3,angle,angle+.47,.85);}
+   for(let i=0;i<12;i++){const angle=i*Math.PI/6-t*.38;ring(92,2,angle,angle+.29,.65);}
+   for(let i=0;i<72;i++){const angle=i*Math.PI/36;const len=7+a*35*(.6+.4*Math.sin(i*.8+t*4));ctx.globalAlpha=.4+a*.5;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(Math.cos(angle)*49,Math.sin(angle)*49);ctx.lineTo(Math.cos(angle)*(49+len),Math.sin(angle)*(49+len));ctx.stroke();}
+   ctx.globalAlpha=1;const grad=ctx.createRadialGradient(0,0,2,0,0,45);grad.addColorStop(0,'#66cfff');grad.addColorStop(.35,'#206c9e');grad.addColorStop(1,'#11283c');ctx.fillStyle=grad;ctx.beginPath();ctx.arc(0,0,32+a*9,0,Math.PI*2);ctx.fill();ring(37+a*9,1.4,0,Math.PI*2,.9);ctx.restore();}
+   frameTimer=requestAnimationFrame(paint);
+ }
+ async function poll(){if(stopped||document.hidden||!local)return;const generation=epoch,c=new AbortController();controller=c;const timeout=setTimeout(()=>c.abort(),1100);
+   try{const r=await fetch('/api/jarvis/live',{cache:'no-store',signal:c.signal});if(!r.ok)throw Error('offline');const d=await r.json();if(!Object.hasOwn(names,d.phase)||!Number.isInteger(d.level)||d.level<0||d.level>100)throw Error('invalid');if(generation!==epoch)return;nodePhase=d.phase;nodeLevel=d.level;last=performance.now();}
+   catch{if(generation!==epoch)return;nodePhase='unavailable';nodeLevel=0;last=0;}
+   finally{clearTimeout(timeout);if(controller===c)controller=null;if(generation===epoch&&!stopped&&!document.hidden)pollTimer=setTimeout(poll,['speaking','preparing','thinking','transcribing','listening','armed'].includes(nodePhase)?150:650);}
+ }
+ function pause(){epoch++;clearTimeout(pollTimer);cancelAnimationFrame(frameTimer);if(controller)controller.abort();controller=null;previous=0;}
+ function start(){pause();if(stopped||document.hidden)return;last=0;smooth=0;frameTimer=requestAnimationFrame(paint);if(local)void poll();}
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else start();});
+ window.addEventListener('pagehide',()=>{stopped=true;pause();});window.addEventListener('pageshow',e=>{if(e.persisted){stopped=false;start();}});start();
+})();
+</script></body></html>

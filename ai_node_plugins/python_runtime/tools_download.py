@@ -1,7 +1,17 @@
 """Opt-in download of the pinned MediaHub Tools CPython release asset."""
 from __future__ import annotations
 
+# MediaHub: local Windows assets; original Linux behaviour in helper.
+import importlib.util as _mh_import_util
+from pathlib import Path as _mh_Path
+_mh_spec = _mh_import_util.spec_from_file_location("mediahub_plugin_local_support", _mh_Path(__file__).with_name("plugin_local_support.py"))
+if _mh_spec is None or _mh_spec.loader is None:
+    raise RuntimeError("Local plugin support missing")
+_mh_local = _mh_import_util.module_from_spec(_mh_spec)
+_mh_spec.loader.exec_module(_mh_local)
+
 import json
+import os
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -17,8 +27,14 @@ MAX_BYTES = 100 * 1024 * 1024
 
 
 def _fetch(url: str, max_bytes: int) -> bytes:
-    request = urllib.request.Request(url, headers={'User-Agent': 'MediaHub-PythonRuntime/0.1.3'})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    request = urllib.request.Request(url, headers={'User-Agent': 'MediaHub-PythonRuntime/0.1.4'})
+    # Explicit offline test catalogs remain fail-closed. Normal installs use
+    # the existing pinned MediaHub Tools GitHub source, never PyPI.
+    package_url = f'https://github.com/{REPO}/releases/download/{RELEASE_TAG}/{EXPECTED_PACKAGE}'
+    if url not in (MANIFEST_URL, package_url):
+        raise ValueError('Unbekannte MediaHub-Python-Paketquelle.')
+    opener = _mh_local.open_url if os.environ.get('MEDIAHUB_OFFLINE_ASSET_MANIFEST') else urllib.request.urlopen
+    with opener(request, timeout=60) as response:
         if response.geturl().split('/')[0] not in ('https:',):
             raise ValueError('Download muss HTTPS verwenden.')
         data = response.read(max_bytes + 1)

@@ -1,0 +1,3 @@
+# No packages in the Node interpreter or generic shared venv.
+# Separate, approved provisioning is required; see plugin.json.
+# Piper and Wake profiles must not be merged.

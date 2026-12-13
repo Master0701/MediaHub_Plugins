@@ -1,0 +1,67 @@
+{
+  "id": "mediahub.voice_assistant",
+  "name": "MediaHub Voice Assistant",
+  "version": "0.1.0",
+  "type": "worker",
+  "entrypoint": "plugin:MediaHubVoiceAssistantPlugin",
+  "api_version": "1",
+  "description": "DEV: submitted dialogs and trusted local-only microphone controls; disabled by default.",
+  "author": "Master0701",
+  "license": "MIT",
+  "enabled_by_default": false,
+  "permissions": [],
+  "capabilities": [
+    "voice_assistant_status",
+    "voice_assistant_dialog"
+  ],
+  "job_types": [
+    "voice_assistant_status",
+    "voice_assistant_dialog"
+  ],
+  "dependencies": [],
+  "required_tools": [],
+  "targets": [
+    "windows_compute"
+  ],
+  "platforms": [
+    "windows-amd64"
+  ],
+  "required_capabilities": [],
+  "execution": {
+    "modes": [
+      "cpu"
+    ],
+    "cpu_threads_configurable": false,
+    "accelerator_selection": false
+  },
+  "runtime": {
+    "isolated": true,
+    "engine": "openwakeword",
+    "dependencies": [
+      "openwakeword==0.6.0",
+      "piper-tts==1.9.0"
+    ],
+    "models_directory": "models",
+    "cache_directory": "cache",
+    "optional_cuda_profile": {
+      "kind": "piper_cuda",
+      "backend": "cuda",
+      "platform": "windows-amd64",
+      "scope": "private_dev_only",
+      "runtime_base": "voice_managed_runtime/piper/venv_cuda",
+      "lock_file": "requirements-piper-cuda.dev.lock",
+      "dependencies": [
+        "nvidia-cublas-cu12==12.6.4.1",
+        "nvidia-cuda-runtime-cu12==12.6.77",
+        "nvidia-cudnn-cu12==9.10.2.21",
+        "nvidia-cufft-cu12==11.3.0.4",
+        "nvidia-curand-cu12==10.3.7.77",
+        "onnxruntime-gpu==1.20.0",
+        "nvidia-nvjitlink-cu12==12.6.85"
+      ],
+      "license_ack_required": true,
+      "public_installation_allowed": false,
+      "wake_backend": "cpu"
+    }
+  }
+}

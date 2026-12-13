@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import voice_release_gate
+
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / 'release'
 
@@ -47,6 +49,8 @@ def main() -> None:
     tag = os.environ['RELEASE_TAG']
     if plan['tag'] != tag:
         raise RuntimeError('Release-Plan passt nicht zum Tag')
+    voice_release_gate.check_source(ROOT)
+    voice_release_gate.check_catalogs(ROOT)
     expected = expected_packages()
     if plan['mode'] == 'single':
         selected = plan['package']
@@ -75,6 +79,7 @@ def main() -> None:
         raise RuntimeError('Ungültiger Release-Modus')
     for name in expected:
         sha_check(OUT / name)
+        voice_release_gate.check_package(OUT / name)
     extra = [p.name for p in OUT.iterdir() if p.is_file()
              and (p.name.endswith('.mhplugin') or p.name.endswith('.mhaiplugin'))
              and p.name not in expected]

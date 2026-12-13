@@ -15,12 +15,27 @@ jobs:
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v6
+      - name: AI-Node-Integrationsquellen bereitstellen
+        shell: pwsh
+        run: |
+          $node = Join-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) "MediaHub-AI-Node"
+          git clone --no-checkout https://github.com/Master0701/MediaHub-AI-Node.git $node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $node checkout --detach 058924666072705a552d922302c574c7a587a891
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "MEDIAHUB_AI_NODE_SOURCE=$node" >> $env:GITHUB_ENV
+
       - name: Python einrichten
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: Test-Abhängigkeiten installieren
-        run: python -m pip install --upgrade pip pytest PySide6
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip pytest PySide6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -r "$env:MEDIAHUB_AI_NODE_SOURCE/requirements-dev.txt" -r "$env:MEDIAHUB_AI_NODE_SOURCE/windows_compute_node/requirements-windows.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Beide Plugin-Gruppen prüfen
         run: python validate_plugins.py
       - name: Globalen Plugin-Test ausführen

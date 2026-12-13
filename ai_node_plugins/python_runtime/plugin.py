@@ -156,7 +156,7 @@ def install_from_tools_repo(*, confirmed: bool = False, target: Path | None = No
 class MediaHubPythonRuntimePlugin:
     plugin_id = "mediahub.python_runtime"
     name = "MediaHub Python Runtime"
-    version = "0.1.3"
+    version = "0.1.4"
 
     def health(self) -> dict[str, Any]:
         runtime = inspect_runtime()

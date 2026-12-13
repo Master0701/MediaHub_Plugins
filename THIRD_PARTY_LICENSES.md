@@ -98,3 +98,16 @@ Das Plugin bündelt laut Manifest keine Modelle und installiert keine Fremdsoftw
 ## Interaktions-KI v0.1.12 (Windows Compute Node)
 
 Das optionale Plugin nutzt eine separat installierte llama.cpp-Runtime (MIT, https://github.com/ggml-org/llama.cpp). GGUF-Modelle unterliegen ihren jeweiligen Modelllizenzen. NVIDIA/CUDA-Komponenten haben gesonderte Herstellerbedingungen. Vor einem Release sind die tatsächlich ausgelieferten Runtime-Binärdateien, deren Lizenztexte und etwaige Drittanbieterhinweise zu prüfen. Modelle und Runtime werden nicht pauschal als MIT-lizenziert eingestuft.
+
+
+<!-- VA-007f.1 CENTRAL VOICE LICENSES BEGIN -->
+## Voice Assistant: Fremdlizenzen (DEV)
+
+Die festgeschriebenen Modellquellen stehen in [Voice Assistant / THIRD_PARTY_LICENSES.md](ai_node_plugins/voice_assistant/THIRD_PARTY_LICENSES.md). Die Windows-Runtime-Hinweise werden zentral im Repository `MediaHub-Tools / licenses/voice-runtime/catalog.json` verwaltet; keine Duplikate im Plugin. Keine Release-Freigabe.
+<!-- VA-007f.1 CENTRAL VOICE LICENSES END -->
+
+<!-- MEDIAHUB RELEASE LICENSES 20261212 BEGIN -->
+## Aktuelle Voice-/Speech-/Interaktions-KI-Fremdlizenzen
+
+Die Windows-Runtime-Fremdlizenzen, Originalquellen, Versionsangaben, SHA256 und Originaltexte werden zentral in [MediaHub_Tools / THIRD_PARTY_LICENSES.md](https://github.com/Master0701/MediaHub_Tools/blob/main/THIRD_PARTY_LICENSES.md) geführt. Die Originaltexte der Voice-Runtime stehen in [licenses/voice-runtime/catalog.json](https://github.com/Master0701/MediaHub_Tools/blob/main/licenses/voice-runtime/catalog.json); die Speech-Wheel-Nachweise stehen in [licenses/speech-runtime/catalog.json](https://github.com/Master0701/MediaHub_Tools/blob/main/licenses/speech-runtime/catalog.json). Fremde Runtime-Binärdateien oder Modelle erhalten durch die eigene Plugin-Lizenz keine zusätzliche Freigabe. Windows- und Raspberry-Pi-Lizenzbestände bleiben getrennt. Ungeklärte Rechte: Originalquelle und ausdrücklicher Vorbehalt; keine ungeprüfte Spiegelung.
+<!-- MEDIAHUB RELEASE LICENSES 20261212 END -->

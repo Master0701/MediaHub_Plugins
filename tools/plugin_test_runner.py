@@ -60,6 +60,12 @@ def run_plugin_suite(group: str, tests_dir: Path) -> SuiteResult:
         str(ROOT),
     ]
 
+    if group == "AI-Node" and plugin_root.name == "voice_assistant":
+        node_root = Path(os.environ.get("MEDIAHUB_AI_NODE_SOURCE", str(ROOT.parent / "MediaHub-AI-Node"))).resolve()
+        if not (node_root / "windows_compute_node" / "service" / "node_lifecycle.py").is_file():
+            raise RuntimeError(f"AI-Node source missing: {node_root}")
+        python_paths.append(str(node_root))
+
     if existing_pythonpath:
         python_paths.append(existing_pythonpath)
 

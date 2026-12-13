@@ -1,0 +1,2 @@
+# DEV only; installation via confirmed plugin plan, not at runtime.
+piper-tts==1.9.0

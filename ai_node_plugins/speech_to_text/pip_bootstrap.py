@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+# MediaHub: local Windows assets; original Linux behaviour in helper.
+import importlib.util as _mh_import_util
+from pathlib import Path as _mh_Path
+_mh_spec = _mh_import_util.spec_from_file_location("mediahub_plugin_local_support", _mh_Path(__file__).with_name("plugin_local_support.py"))
+if _mh_spec is None or _mh_spec.loader is None:
+    raise RuntimeError("Local plugin support missing")
+_mh_local = _mh_import_util.module_from_spec(_mh_spec)
+_mh_spec.loader.exec_module(_mh_local)
+
 import json
 import subprocess
 import urllib.parse
@@ -56,7 +65,7 @@ def inspect_pip(
             "pip": False,
         }
 
-    completed = subprocess.run(
+    completed = _mh_local.run(
         [
             str(python_executable),
             "-m",
@@ -67,6 +76,7 @@ def inspect_pip(
         text=True,
         encoding="utf-8",
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     return {
@@ -123,7 +133,7 @@ def download_get_pip(
     )
 
     try:
-        with urllib.request.urlopen(
+        with _mh_local.open_url(
             request,
             timeout=120,
         ) as response:
@@ -194,7 +204,7 @@ def bootstrap_pip(
             "get-pip.py wurde nicht gefunden."
         )
 
-    completed = subprocess.run(
+    completed = _mh_local.run(
         [
             str(python_executable),
             str(bootstrap_file),
@@ -204,6 +214,7 @@ def bootstrap_pip(
         text=True,
         encoding="utf-8",
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     if completed.returncode != 0:

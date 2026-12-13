@@ -51,6 +51,7 @@ def inspect_python(
         text=True,
         encoding="utf-8",
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     if completed.returncode != 0:
@@ -149,6 +150,7 @@ def private_python() -> Path | None:
             ],
             capture_output=True,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
         if completed.returncode == 0:
@@ -184,6 +186,7 @@ def launcher_candidates() -> list[Path]:
                 text=True,
                 encoding="utf-8",
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
 
             if completed.returncode != 0:

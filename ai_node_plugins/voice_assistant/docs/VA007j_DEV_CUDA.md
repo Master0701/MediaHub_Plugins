@@ -1,0 +1,5 @@
+# VA-007j – private DEV CUDA integration
+
+The existing stopped-Node private installer accepts `cuda_wheels` (mapping exact wheel filename to local Path) and `cuda_ack="private_dev_cuda_license_acknowledged"` only after user approval. Existing CPU-only managed profiles are not upgraded in-place. Create a fresh root with the approved private Python, original archives and model sources. `voice_lifecycle.prepare` records the CUDA files as part of the existing runtime ownership snapshot; binding rechecks the CUDA receipt and health. Explicit CUDA does not bypass the existing GPU admission policy. No remote installation, auto-enable, publishing, licensing approval, or changes to the Pi installer.
+
+Remaining: actual new Windows installation, GPU selection in local profile, real inference through installed plugin, central NVIDIA license/NOTICE inventory and release gate, extend the existing common Nullinstallationstest (CPU/GPU voice, microphone/Hey Jarvis, real STT/chat/TTS, existing variants unchanged), build DEV package and fresh full regression.

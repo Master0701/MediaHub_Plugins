@@ -12,6 +12,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import voice_release_gate
+
 ROOT = Path(__file__).resolve().parent
 PLUGINS_DIR = ROOT / "plugins"
 AI_NODE_PLUGINS_DIR = ROOT / "ai_node_plugins"
@@ -746,12 +748,7 @@ def verify_plugin_nulltest_release_asset() -> None:
     digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
     if checksum_file.read_text(encoding="utf-8").split()[0].lower() != digest:
         raise RuntimeError("Nulltest-Asset SHA256 stimmt nicht.")
-    with zipfile.ZipFile(artifact) as archive:
-        expected = {script.name, "README.md"}
-        if set(archive.namelist()) != expected or archive.testzip() is not None:
-            raise RuntimeError("Nulltest-Asset ZIP-Inhalt fehlerhaft.")
-        if archive.read(script.name) != script.read_bytes():
-            raise RuntimeError("Nulltest-Asset enthaelt nicht die ausgewaehlte Skriptversion.")
+    build.verify_nulltest_archive(artifact, version, script)
     print(f"[OK] Nulltest-Asset {artifact.name}, Quelle und SHA256 geprueft.")
 
 
@@ -975,6 +972,7 @@ ALLOWED_RELEASE_FILES = {
     "release_plugins.py",
     "RELEASE_PLAN.json",
     "release_asset_prepare.py",
+    "voice_release_gate.py",
     "release_plugins.ps1",
     "release_plugins.cmd",
     "validate_plugins.py",
@@ -1000,7 +998,7 @@ def is_allowed_release_path(path: str) -> bool:
 
 
 def worktree_entries() -> list[tuple[str, str]]:
-    output = git("status", "--porcelain=v1", "-z", capture=True)
+    output = git("status", "--porcelain=v1", "--untracked-files=all", "-z", capture=True)
     parts = output.split("\0")
     entries: list[tuple[str, str]] = []
     index = 0
@@ -1231,6 +1229,8 @@ def main() -> int:
 
     # Keine automatische Bereinigung: sie konnte Dateien loeschen und
     # eigene Commits ausloesen, noch vor der Freigabe.
+    voice_release_gate.check_source(ROOT)
+    voice_release_gate.audit_local_if_present(ROOT)
     selected_before_build = planned_release_paths(args.release_path)
     validate_repository_text_encoding()
     plugins = load_plugins()
@@ -1376,6 +1376,9 @@ def main() -> int:
     else:
         verify_artifacts(plugins)
     verify_plugin_nulltest_release_asset()
+    voice_release_gate.check_catalogs(ROOT)
+    for plugin in ([selected] if selected else plugins):
+        voice_release_gate.check_package(RELEASE_DIR / plugin.artifact)
 
     # Include generated notes/catalogs/build-script changes only if Git reports
     # them as changed; never stage an entire directory.

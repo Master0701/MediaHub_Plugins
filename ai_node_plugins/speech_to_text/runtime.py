@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+# MediaHub: local Windows assets; original Linux behaviour in helper.
+import importlib.util as _mh_import_util
+from pathlib import Path as _mh_Path
+_mh_spec = _mh_import_util.spec_from_file_location("mediahub_plugin_local_support", _mh_Path(__file__).with_name("plugin_local_support.py"))
+if _mh_spec is None or _mh_spec.loader is None:
+    raise RuntimeError("Local plugin support missing")
+_mh_local = _mh_import_util.module_from_spec(_mh_spec)
+_mh_spec.loader.exec_module(_mh_local)
+
 import importlib.util
 import json
 import os
@@ -138,7 +147,7 @@ def _python_has_module(
     if not python_path.is_file():
         return False
 
-    result = subprocess.run(
+    result = _mh_local.run(
         [
             str(python_path),
             "-c",
@@ -152,6 +161,7 @@ def _python_has_module(
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     return result.returncode == 0
@@ -289,7 +299,7 @@ def create_runtime(
         base_python,
         "venv",
     ):
-        subprocess.run(
+        _mh_local.run(
             [
                 str(base_python),
                 "-m",
@@ -297,6 +307,7 @@ def create_runtime(
                 str(paths["venv"]),
             ],
             check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
         python_path = traditional_venv_python
@@ -342,9 +353,10 @@ def install_dependencies(
         status["python"]
     )
 
-    isolation_check = subprocess.run(
+    isolation_check = _mh_local.run(
         [str(python_path), "-c", "import sys; assert sys.prefix != sys.base_prefix"],
         capture_output=True, text=True, check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if isolation_check.returncode != 0:
         raise RuntimeError("Python-Runtime ist nicht isoliert; Paketinstallation verweigert.")
@@ -355,37 +367,43 @@ def install_dependencies(
     )
 
     if not pip_status.get("pip"):
-        bootstrap_file = (
-            paths["root"]
-            / "get-pip.py"
-        )
-
-        pip_bootstrap.download_get_pip(
-            bootstrap_file
-        )
-
-        try:
-            pip_bootstrap.bootstrap_pip(
-                python_path,
-                bootstrap_file,
+        if os.name == "nt":
+            _mh_local.run([str(python_path), "-m", "ensurepip", "--upgrade"], check=True,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            bootstrap_file = (
+                paths["root"]
+                / "get-pip.py"
             )
-        finally:
-            if bootstrap_file.exists():
-                bootstrap_file.unlink()
 
-    subprocess.run(
-        [
-            str(python_path),
-            "-m",
-            "pip",
-            "install",
-            "--upgrade",
-            "pip",
-        ],
-        check=True,
-    )
+            pip_bootstrap.download_get_pip(
+                bootstrap_file
+            )
 
-    subprocess.run(
+            try:
+                pip_bootstrap.bootstrap_pip(
+                    python_path,
+                    bootstrap_file,
+                )
+            finally:
+                if bootstrap_file.exists():
+                    bootstrap_file.unlink()
+
+    if os.name != "nt":
+        _mh_local.run(
+            [
+                str(python_path),
+                "-m",
+                "pip",
+                "install",
+                "--upgrade",
+                "pip",
+            ],
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
+    _mh_local.run(
         [
             str(python_path),
             "-m",
@@ -395,6 +413,7 @@ def install_dependencies(
             "av==16.0.1",
         ],
         check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     status = inspect_runtime(root)
@@ -413,7 +432,7 @@ def _module_available(
     python_path: Path,
     module: str,
 ) -> bool:
-    result = subprocess.run(
+    result = _mh_local.run(
         [
             str(python_path),
             "-c",
@@ -428,6 +447,7 @@ def _module_available(
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     return result.returncode == 0
@@ -463,7 +483,7 @@ def runtime_site_packages(
             "Speech-Runtime-Python ist nicht vorhanden."
         )
 
-    completed = subprocess.run(
+    completed = _mh_local.run(
         [
             str(python_path),
             "-c",
@@ -476,6 +496,7 @@ def runtime_site_packages(
         text=True,
         encoding="utf-8",
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     if completed.returncode != 0:
@@ -602,7 +623,7 @@ def install_cuda_dependencies(
         status["python"]
     )
 
-    subprocess.run(
+    _mh_local.run(
         [
             str(python_path),
             "-m",
@@ -612,6 +633,7 @@ def install_cuda_dependencies(
             *CUDA_RUNTIME_PACKAGES,
         ],
         check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     cuda_status = inspect_cuda_runtime(

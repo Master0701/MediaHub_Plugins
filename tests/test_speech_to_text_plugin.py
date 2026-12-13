@@ -26,6 +26,9 @@ EXPECTED_SOURCE_FILES = {
     "runtime.py",
     "runtime_bridge.py",
     "runtime_runner.py",
+    "mediahub_local_assets.py",
+    "plugin_local_support.py",
+    "speech_release_assets.py",
 }
 
 
@@ -180,6 +183,10 @@ def test_speech_engine_respects_max_segments(
         / "sample.avi"
     )
     media_file.write_bytes(b"fake")
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "model.bin").write_bytes(b"fake model")
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
 
     segments = [
         SimpleNamespace(
@@ -239,6 +246,7 @@ def test_speech_engine_respects_max_segments(
             },
             options={
                 "max_segments": 2,
+                "model": str(model_dir),
             },
         )
     )
@@ -281,6 +289,10 @@ def test_speech_engine_respects_max_audio_seconds(
         / "sample.avi"
     )
     media_file.write_bytes(b"fake")
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "model.bin").write_bytes(b"fake model")
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
 
     segments = [
         SimpleNamespace(
@@ -340,6 +352,7 @@ def test_speech_engine_respects_max_audio_seconds(
             },
             options={
                 "max_audio_seconds": 20,
+                "model": str(model_dir),
             },
         )
     )
