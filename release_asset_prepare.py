@@ -44,6 +44,30 @@ def expected_packages() -> list[str]:
     return names
 
 
+def build_source_archive() -> Path:
+    tag = os.environ['RELEASE_TAG']
+    import re
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
+        raise RuntimeError('Ungültiger Source-Release-Tag')
+    target = OUT / f'MediaHub_Plugins_Source_{tag}.zip'
+    tracked = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', 'ai_node_plugins/voice_assistant', 'tools/dev/plugin_nulltest'], cwd=ROOT).decode('utf-8').split('\0')
+    excludes = []
+    for name in filter(None, tracked):
+        if voice_release_gate.is_voice_dev_path(name):
+            excludes.append(':(exclude,literal)' + name)
+            continue
+        try:
+            voice_release_gate.deny_private_nulltest(name)
+        except RuntimeError:
+            excludes.append(':(exclude,literal)' + name)
+    subprocess.run(['git', 'archive', '--format=zip', '--output=' + str(target), 'HEAD', '--', '.', *excludes], cwd=ROOT, check=True)
+    voice_release_gate.check_source_archive(target)
+    from build_plugins import create_sha256
+    create_sha256(target)
+    sha_check(target)
+    return target
+
+
 def main() -> None:
     plan = json.loads((ROOT / 'RELEASE_PLAN.json').read_text(encoding='utf-8'))
     tag = os.environ['RELEASE_TAG']
@@ -52,6 +76,18 @@ def main() -> None:
     voice_release_gate.check_source(ROOT)
     voice_release_gate.check_catalogs(ROOT)
     expected = expected_packages()
+    # The local builder also builds catalog placeholders for development. They
+    # must not enter the published asset inventory (or trigger the stale check).
+    for catalog in ('plugin_catalog.json', 'ai_plugin_catalog.json'):
+        data = json.loads((ROOT / 'catalog' / catalog).read_text(encoding='utf-8'))
+        for item in data['plugins']:
+            if item.get('version') != '0.0.0':
+                continue
+            name = item.get('release_asset') or item.get('package_asset')
+            if not name or Path(name).name != name or not name.endswith(('_v0.0.0.mhplugin', '_v0.0.0.mhaiplugin')):
+                raise RuntimeError(f'Ungültiges Platzhalterpaket: {name}')
+            for suffix in ('', '.sha256'):
+                (OUT / (name + suffix)).unlink(missing_ok=True)
     if plan['mode'] == 'single':
         selected = plan['package']
         if selected not in expected:

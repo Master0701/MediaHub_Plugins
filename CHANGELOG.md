@@ -2,9 +2,11 @@
 
 ## Integrationsstand 13.12.2026 (Release-Vorbereitung)
 
-- Voice Assistant 0.1.0, Interaktions-KI 0.1.16, Speech-to-Text 0.1.4 und Python Runtime 0.1.4: reguläre Quellen vorbereitet. Gemeinsamer Nulltest v1.0.29 mit festem Paketinventar und lokaler/GitHub-Auswahl übernommen. Alte private Tests sind keine Release-Assets.
+- Voice Assistant 0.1.0, Interaktions-KI 0.1.16, Speech-to-Text 0.1.4 und Python Runtime 0.1.4: reguläre Quellen vorbereitet. Gemeinsamer Nulltest v1.0.29 mit lokaler/GitHub-Auswahl übernommen. Alte private Tests sind keine Release-Assets.
 
 ## v0.5.35 – Release-Vorbereitung
+
+- Release-Infrastruktur: reguläre Nulltest-Version automatisch ermitteln, LF/CRLF-unabhängiger Paketbau und aktuelle SHA256-Prüfung; Platzhalter vor öffentlicher Asset-Prüfung ausschließen; reguläre Voice-Quellen im Quellpaket. Explizite Wiederaufnahme unveröffentlichter fehlgeschlagener Tags mit Commit- und Ref-Prüfung.
 
 - Sprachkette, Voice Assistant und Windows-Compute-Node-Anbindung; Zielversionen siehe RELEASE_NOTES_PENDING.md.
 - Voice-Namenssperre entfernt; Lizenz- und DEV-Artefakt-Prüfungen bleiben aktiv.

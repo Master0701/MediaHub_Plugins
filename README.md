@@ -116,6 +116,12 @@ Offizielles Erweiterungs-Repository für MediaHub.
 - Pauschale Voice-Namenssperre im Plugin-Release-Assistenten entfernt (PASS_VOICE_NAME_BLOCK_REMOVED). Lizenzprüfung und Ausschluss echter DEV-Artefakte bleiben erhalten.
 - Kein öffentlicher Online-Nulltest, keine abschließende Abnahme der neuen Release-Binaries, kein Nachweis einer vollständigen Mikrofon-/GUI-Abnahme.
 
+## Release-Infrastruktur
+
+- Der aktuelle reguläre Nulltest wird automatisch numerisch aus seinem Dateinamen ermittelt; DEV-Varianten werden nicht paketiert.
+- Nulltest-Quellen werden unabhängig von Git-Zeilenenden reproduzierbar paketiert und mit SHA256 geprüft.
+- Platzhalter bleiben im Katalog, aber nicht in den öffentlichen Release-Assets. Das Quellpaket enthält reguläre Voice-Quellen und eine eigene SHA256-Datei.
+
 ## Zusatzwerkzeug: MediaHub Plugin-Nulltest v1.0.29
 
 - Separates ZIP-Asset `MediaHub_Plugin_Nulltest_v1.0.29.zip` mit SHA256-Prüfsumme.
@@ -168,3 +174,7 @@ release_plugins.cmd -Tag v0.5.35
 
 Alle Versions- und Paketnamen werden automatisch aus den jeweiligen
 `plugins/*/plugin.json` und `ai_node_plugins/*/plugin.json` übernommen.
+Der neueste reguläre Nulltest wird automatisch erkannt; seine Prüfsumme wird beim Build erzeugt.
+Ein fehlgeschlagener, noch unveröffentlichter Tag kann mit dem bestehenden
+Release-Assistenten über `--retry-failed-tag OLD_COMMIT` wiederaufgenommen werden.
+Bereits veröffentlichte Tags und abweichende Remote-Refs bleiben unverändert.

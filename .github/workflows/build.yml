@@ -42,6 +42,8 @@ jobs:
         run: python -m pytest -q
       - name: MediaHub- und AI-Node-Plugins sauber bauen
         run: python build_plugins.py all --clean
+      - name: Nulltest-Asset und SHA256 prüfen
+        run: python -c "import release_plugins as r; r.verify_plugin_nulltest_release_asset()"
       - name: Build-Dateien hochladen
         uses: actions/upload-artifact@v6
         with:
@@ -50,6 +52,7 @@ jobs:
             release/*.mhplugin
             release/*.mhaiplugin
             release/*.sha256
+            release/MediaHub_Plugin_Nulltest_v*.zip
             catalog/plugin_catalog.json
             catalog/ai_plugin_catalog.json
           if-no-files-found: error

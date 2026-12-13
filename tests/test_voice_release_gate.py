@@ -117,34 +117,34 @@ class VoiceReleaseGateTests(unittest.TestCase):
             gate.check_artifacts(self.root)
 
 
-    def test_va008_old_nulltest_allowed(self):
-        path = self.archive("release/MediaHub_Plugin_Nulltest_v1.0.29.zip", {
-            "MediaHub_Gemeinsamer_Nulltest_v1.0.29.ps1": "old", "README.md": "old"})
+    def test_regular_nulltest_any_version_allowed(self):
+        path = self.archive("release/MediaHub_Plugin_Nulltest_v2.0.1.zip", {
+            "MediaHub_Gemeinsamer_Nulltest_v2.0.1.ps1": "test", "README.md": "test", "RELEASE_NOTES.md": "test"})
         gate.check_nulltest_archive(path)
         gate.check_source(self.root)
 
-    def test_va008_dev_nulltest_source_allowed_but_not_publishable(self):
-        self.write("tools/dev/plugin_nulltest/MediaHub_Gemeinsamer_Nulltest_v1.0.999999.ps1", {})
+    def test_dev_nulltest_source_allowed_but_not_publishable(self):
+        self.write("tools/dev/plugin_nulltest/MediaHub_Gemeinsamer_Nulltest_v9.9.9_DEV.ps1", {})
         gate.check_source(self.root)
         with self.assertRaises(RuntimeError):
-            gate.check_nulltest_sources(self.root)
+            gate.deny_private_nulltest("MediaHub_Gemeinsamer_Nulltest_v9.9.9_DEV.ps1")
 
-    def test_va008_dev_nulltest_release_asset_blocked(self):
+    def test_incomplete_nulltest_release_asset_blocked(self):
         self.archive("release/MediaHub_Plugin_Nulltest_v1.0.36.zip", {"README.md": "test"})
         with self.assertRaises(RuntimeError):
             gate.check_artifacts(self.root)
 
-    def test_va008_renamed_dev_script_blocked(self):
+    def test_mismatched_script_blocked(self):
         path = self.archive("release/MediaHub_Plugin_Nulltest_v1.0.29.zip", {
             "nested/MediaHub_Gemeinsamer_Nulltest_v1.0.999999.ps1": "test"})
         with self.assertRaises(RuntimeError):
             gate.check_nulltest_archive(path)
 
-    def test_va008_future_variant_requires_review(self):
+    def test_future_private_variant_blocked(self):
         with self.assertRaises(RuntimeError):
             gate.deny_private_nulltest("MediaHub_Gemeinsamer_Nulltest_v2.0.0_Test.ps1")
 
-    def test_va008_dev_script_in_source_zip_blocked(self):
-        path = self.archive("source.zip", {"tools/dev/plugin_nulltest/MediaHub_Gemeinsamer_Nulltest_v1.0.999999.ps1": "test"})
+    def test_dev_script_in_source_zip_blocked(self):
+        path = self.archive("source.zip", {"tools/dev/plugin_nulltest/MediaHub_Gemeinsamer_Nulltest_v1.0.999999_DEV.ps1": "test"})
         with self.assertRaises(RuntimeError):
             gate.check_source_archive(path)

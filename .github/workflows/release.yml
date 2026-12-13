@@ -26,6 +26,14 @@ jobs:
         with:
           ref: ${{ env.RELEASE_TAG }}
 
+      - name: Tag und Checkout prüfen
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tag = git rev-list -n 1 $env:RELEASE_TAG
+          if ($LASTEXITCODE -ne 0 -or $head -ne $tag) { throw 'Release-Tag stimmt nicht mit Checkout überein.' }
+
       - name: AI-Node-Integrationsquellen bereitstellen
         shell: pwsh
         run: |
@@ -94,12 +102,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python release_asset_prepare.py
 
-      - name: Quellpaket erstellen
-        shell: pwsh
-        run: |
-          $name = "MediaHub_Plugins_Source_${{ env.RELEASE_TAG }}.zip"
-          git archive --format=zip --output="release/$name" HEAD -- . ":(exclude)ai_node_plugins/voice_assistant"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Quellpaket erstellen und prüfen
+        run: python -c "import release_asset_prepare as r; r.build_source_archive()"
 
       - name: Voice DEV Freigabesperre für alle Release-Assets prüfen
         run: python voice_release_gate.py --phase assets
@@ -154,7 +158,6 @@ jobs:
                 repo: context.repo.repo,
                 release_id: release.data.id,
                 tag_name: tag,
-                target_commitish: context.sha,
                 name: title,
                 body,
                 draft: false,
@@ -167,7 +170,6 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 tag_name: tag,
-                target_commitish: context.sha,
                 name: title,
                 body,
                 draft: false,
@@ -306,6 +308,9 @@ jobs:
             }
             expected.add(nulltestZip);
             expected.add(nulltestSha);
+            const sourceZip = `MediaHub_Plugins_Source_${tag}.zip`;
+            expected.add(sourceZip);
+            expected.add(`${sourceZip}.sha256`);
 
             const actual = assets
               .map((asset) => asset.name)
@@ -315,8 +320,8 @@ jobs:
                   name.endsWith(".mhplugin.sha256") ||
                   name.endsWith(".mhaiplugin") ||
                   name.endsWith(".mhaiplugin.sha256") ||
-                  name === nulltestZip ||
-                  name === nulltestSha
+                  /^MediaHub_Plugin_Nulltest_v.*\.zip(?:\.sha256)?$/.test(name) ||
+                  /^MediaHub_Plugins_Source_.*\.zip(?:\.sha256)?$/.test(name)
               );
 
             const missing = [...expected].filter(

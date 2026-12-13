@@ -62,11 +62,9 @@ def check_voice_manifest(data: dict, origin: str, *, identified: bool = False) -
             raise RuntimeError(BLOCK_REASON + ": private CUDA profile in " + origin)
 
 
-# VA-008: v1.0.30+ contains the not-yet-releasable Voice test chain.
-# The old self-contained nulltest remains unaffected on a reviewed clean tree.
-DEV_NULLTEST_START = (1, 0, 30)
+# Release status is determined by the regular filename, not the version.
 NULLTEST_VERSION = re.compile(
-    r"MediaHub_(?:Gemeinsamer_Nulltest|Plugin_Nulltest)_v(\d+)\.(\d+)\.(\d+)(?:[_.-].*)?\.(?:ps1|zip)",
+    r"MediaHub_(?:Gemeinsamer_Nulltest|Plugin_Nulltest)_v(\d+)\.(\d+)\.(\d+)([_.-].*)?\.(?:ps1|zip)",
     re.I,
 )
 
@@ -74,27 +72,30 @@ NULLTEST_VERSION = re.compile(
 def deny_private_nulltest(value: str) -> None:
     name = value.replace("\\", "/").rsplit("/", 1)[-1]
     match = NULLTEST_VERSION.fullmatch(name)
-    if match and tuple(map(int, match.groups())) >= DEV_NULLTEST_START:
-        raise RuntimeError(
-            BLOCK_REASON + ": public nulltest packaging is incomplete: " + name
-        )
+    if match and match.group(4):
+        raise RuntimeError(BLOCK_REASON + ": non-regular nulltest: " + name)
 
 
 def check_nulltest_sources(root: Path) -> None:
-    for path in (root / "tools/dev/plugin_nulltest").glob("*.ps1"):
-        deny_private_nulltest(path.name)
+    # DEV sources may coexist in Git. The builder selects only regular names.
+    return None
 
 
 def check_nulltest_archive(path: Path) -> None:
     deny_private_nulltest(path.name)
+    match = NULLTEST_VERSION.fullmatch(path.name)
+    if not match or not path.name.lower().endswith(".zip"):
+        raise RuntimeError("Invalid nulltest asset name: " + path.name)
+    version = ".".join(match.groups()[:3])
+    expected = {f"MediaHub_Gemeinsamer_Nulltest_v{version}.ps1", "README.md", "RELEASE_NOTES.md"}
     with zipfile.ZipFile(path) as archive:
-        for entry in archive.infolist():
-            deny_private_nulltest(entry.filename)
+        names = archive.namelist()
+        if len(names) != len(expected) or set(names) != expected or archive.testzip() is not None:
+            raise RuntimeError("Invalid nulltest archive inventory: " + path.name)
 
 
 def check_source(root: Path = ROOT) -> None:
-    # Historical development test sources are not public release assets.
-    # The nulltest builder and archive check still reject the old private kit.
+    # Historical development test sources are not regular release assets.
     for group in ("plugins", "ai_node_plugins"):
         for path in sorted((root / group).glob("*/plugin.json")):
             data = json.loads(path.read_text(encoding="utf-8-sig"))

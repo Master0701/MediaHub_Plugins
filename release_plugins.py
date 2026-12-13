@@ -9,6 +9,8 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -427,6 +429,10 @@ def build_release_notes(source: str, plugins: list[Plugin], tag: str, selected: 
     nulltest_version, nulltest_script = build.select_plugin_nulltest_source()
     nulltest_version_text = ".".join(map(str, nulltest_version))
     nulltest_asset_name = f"MediaHub_Plugin_Nulltest_v{nulltest_version_text}.zip"
+    lines.extend(["## Release-Infrastruktur", "",
+        "- Der aktuelle reguläre Nulltest wird automatisch numerisch aus seinem Dateinamen ermittelt; DEV-Varianten werden nicht paketiert.",
+        "- Nulltest-Quellen werden unabhängig von Git-Zeilenenden reproduzierbar paketiert und mit SHA256 geprüft.",
+        "- Platzhalter bleiben im Katalog, aber nicht in den öffentlichen Release-Assets. Das Quellpaket enthält reguläre Voice-Quellen und eine eigene SHA256-Datei.", ""])
     lines.extend([
         f"## Zusatzwerkzeug: MediaHub Plugin-Nulltest v{nulltest_version_text}", "",
         f"- Separates ZIP-Asset `{nulltest_asset_name}` mit SHA256-Prüfsumme.",
@@ -488,6 +494,10 @@ release_plugins.cmd -Tag {tag}
 
 Alle Versions- und Paketnamen werden automatisch aus den jeweiligen
 `plugins/*/plugin.json` und `ai_node_plugins/*/plugin.json` übernommen.
+Der neueste reguläre Nulltest wird automatisch erkannt; seine Prüfsumme wird beim Build erzeugt.
+Ein fehlgeschlagener, noch unveröffentlichter Tag kann mit dem bestehenden
+Release-Assistenten über `--retry-failed-tag OLD_COMMIT` wiederaufgenommen werden.
+Bereits veröffentlichte Tags und abweichende Remote-Refs bleiben unverändert.
 """
 
 
@@ -746,8 +756,8 @@ def verify_plugin_nulltest_release_asset() -> None:
     if not artifact.is_file() or not checksum_file.is_file():
         raise RuntimeError(f"Nulltest-Asset oder SHA256 fehlt: {artifact.name}")
     digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-    if checksum_file.read_text(encoding="utf-8").split()[0].lower() != digest:
-        raise RuntimeError("Nulltest-Asset SHA256 stimmt nicht.")
+    if checksum_file.read_text(encoding="utf-8").split() != [digest, artifact.name]:
+        raise RuntimeError("Nulltest-Asset SHA256 oder Dateiname stimmt nicht.")
     build.verify_nulltest_archive(artifact, version, script)
     print(f"[OK] Nulltest-Asset {artifact.name}, Quelle und SHA256 geprueft.")
 
@@ -1149,6 +1159,54 @@ def ensure_clean_before_publish() -> None:
     print("[OK] Arbeitsbaum ist nach dem Release-Commit sauber.")
 
 
+def failed_tag_ref(tag: str, expected_commit: str) -> str:
+    """Permit an explicit recovery only for an unpublished, unchanged tag."""
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+        raise RuntimeError("Retry benötigt einen regulären Tag und den vollständigen alten Commit.")
+    origin = git("remote", "get-url", "origin", capture=True)
+    if origin not in ("https://github.com/Master0701/MediaHub_Plugins.git", "https://github.com/Master0701/MediaHub_Plugins", "git@github.com:Master0701/MediaHub_Plugins.git"):
+        raise RuntimeError("Retry nur für das vorgesehene Plugin-Repository.")
+    ref = f"refs/tags/{tag}"
+    lines = git("ls-remote", "--tags", "origin", ref, ref + "^{}", capture=True)
+    refs = {name: sha for sha, name in (line.split() for line in lines.splitlines())}
+    old = refs.get(ref)
+    if not old or refs.get(ref + "^{}", old) != expected_commit:
+        raise RuntimeError("Remote-Tag fehlt oder zeigt nicht auf den angegebenen fehlgeschlagenen Commit.")
+    if git("rev-parse", ref, capture=True) != old or git("rev-list", "-n", "1", tag, capture=True) != expected_commit:
+        raise RuntimeError("Lokaler und entfernter Tag stimmen nicht überein.")
+    if git("branch", "--show-current", capture=True) != "main":
+        raise RuntimeError("Retry benötigt den main-Branch.")
+    git("merge-base", "--is-ancestor", expected_commit, "HEAD")
+    # A missing release is meaningful only if the repository itself is accessible.
+    base = "https://api.github.com/repos/Master0701/MediaHub_Plugins"
+    headers = {"User-Agent": "MediaHub-Release-Assistent", "Accept": "application/vnd.github+json"}
+    with urllib.request.urlopen(urllib.request.Request(base, headers=headers), timeout=30) as response:
+        if json.load(response).get("full_name", "").lower() != "master0701/mediahub_plugins":
+            raise RuntimeError("GitHub-Repository nicht eindeutig bestätigt.")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + "/releases/tags/" + tag, headers=headers), timeout=30):
+            raise RuntimeError("Bereits veröffentlichter Release bleibt unverändert.")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+    return old
+
+
+def publish_failed_tag(tag: str, expected_commit: str, original_ref: str) -> None:
+    old = failed_tag_ref(tag, expected_commit)
+    if old != original_ref:
+        raise RuntimeError("Tag wurde während der Prüfung verändert.")
+    ref = f"refs/tags/{tag}"
+    # No remote deletion. Atomic, leased push protects against concurrent tag changes.
+    run("git", "tag", "-f", "-a", tag, "-m", f"MediaHub Plugins {tag}")
+    new = git("rev-parse", ref, capture=True)
+    try:
+        run("git", "push", "--atomic", f"--force-with-lease={ref}:{old}", "origin", "HEAD:refs/heads/main", f"{ref}:{ref}")
+    except Exception:
+        run("git", "update-ref", ref, old, new)
+        raise
+
+
 def update_tag(tag: str) -> None:
     local_existing = git(
         "tag",
@@ -1218,6 +1276,7 @@ def main() -> int:
     )
     parser.add_argument("--plugin", help="Optional: einzelnes Plugin (Ordnername oder Plugin-ID)")
     parser.add_argument("--tag", help="Release-Tag, z. B. v0.5.5")
+    parser.add_argument("--retry-failed-tag", metavar="OLD_COMMIT", help="Unveröffentlichten fehlgeschlagenen Tag nach vollständigem Build und Test gezielt wiederaufnehmen")
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--no-push", action="store_true")
     parser.add_argument("--yes", action="store_true")
@@ -1241,7 +1300,7 @@ def main() -> int:
             raise RuntimeError("Plugin nicht eindeutig oder nicht veröffentlichbar: " + args.plugin)
         selected = matches[0]
 
-    pending_text = PENDING.read_text(encoding="utf-8")
+    pending_text = (PENDING if PENDING.exists() or not args.retry_failed_tag else RELEASE_NOTES).read_text(encoding="utf-8")
     validate_release_text_encoding(
         pending_text,
         "RELEASE_NOTES_PENDING.md",
@@ -1251,6 +1310,14 @@ def main() -> int:
     if not tag.startswith("v"):
         tag = "v" + tag
 
+    retry_ref = None
+    if args.retry_failed_tag:
+        if args.no_push or args.skip_tests:
+            raise RuntimeError("Retry erfordert den vollständigen Release mit Tests.")
+        retry_ref = failed_tag_ref(tag, args.retry_failed_tag)
+    elif not args.no_push and not args.dry_run:
+        if git("tag", "--list", tag, capture=True) or git("ls-remote", "--tags", "origin", f"refs/tags/{tag}", capture=True):
+            raise RuntimeError("Tag existiert bereits; kein Build/Commit/Push gestartet.")
     notes = build_release_notes(pending_text, plugins, tag, selected)
     validate_release_text_encoding(
         notes,
@@ -1394,8 +1461,11 @@ def main() -> int:
         return 0
 
     # Approval was obtained before any mutating step above.
-    run("git", "push", "origin", "main")
-    update_tag(tag)
+    if retry_ref is not None:
+        publish_failed_tag(tag, args.retry_failed_tag, retry_ref)
+    else:
+        run("git", "push", "origin", "main")
+        update_tag(tag)
 
     head = git("rev-parse", "HEAD", capture=True)
     tagged = git("rev-list", "-n", "1", tag, capture=True)

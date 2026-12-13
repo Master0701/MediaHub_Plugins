@@ -30,4 +30,4 @@ Pruefung: echte CPU-/CUDA-Inferenz, Sprachstream, native Tool-Calling-Runde, gem
 
 ## Abnahmestand
 
-Quell- und Paketvorbereitung; echter Windows-Gesamttest und GitHub-Online-Abnahme des neuen Stands stehen aus. Die alten privaten Teststaende sind keine oeffentlichen Release-Assets. Der Build-Assistent paketiert nur die regulaere v1.0.29 mit diesem README.
+Quell- und Paketvorbereitung; echter Windows-Gesamttest und GitHub-Online-Abnahme des neuen Stands stehen aus. Die alten privaten Teststaende sind keine oeffentlichen Release-Assets. Der Build-Assistent erkennt die neueste regulaere Nulltest-Version automatisch und paketiert sie mit diesem README und den Release-Notizen. DEV-Varianten mit Namenszusatz werden nicht paketiert.

@@ -1,4 +1,6 @@
-# VA-007g.1 - Voice DEV release gate
+# VA-007g.1 - Voice DEV release gate (historical)
+
+Historical development record: superseded by the regular Voice Assistant v0.1.0 source and the current release workflow. The current gate checks actual manifest status and excludes private variants; the regular nulltest version is selected automatically. License integrity checks remain separate from redistribution rights.
 
 The existing release assistant and GitHub release workflow reject the Voice Assistant as a publishable plugin, including inherited assets. The DEV manifest remains unchanged. The public source archive excludes the DEV directory. The existing clean-worktree policy remains in effect; pending DEV changes must not be staged by the release assistant. Use a clean, independent release worktree when appropriate. No release is performed by this patch.
 
