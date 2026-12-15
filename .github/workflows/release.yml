@@ -40,7 +40,7 @@ jobs:
           $node = Join-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) "MediaHub-AI-Node"
           git clone --no-checkout https://github.com/Master0701/MediaHub-AI-Node.git $node
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $node checkout --detach 058924666072705a552d922302c574c7a587a891
+          git -C $node checkout --detach d3e4915c68263b3d0e966ced6fb53cc2864200b8
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "MEDIAHUB_AI_NODE_SOURCE=$node" >> $env:GITHUB_ENV
 
