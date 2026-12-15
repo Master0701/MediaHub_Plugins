@@ -29,15 +29,15 @@
     {
       "id": "mediahub.interaktions_ki",
       "name": "MediaHub Interaktions-KI",
-      "version": "0.1.16",
+      "version": "0.1.17",
       "type": "worker",
       "api_version": "1",
       "description": "Lokale Interaktions-KI; bestaetigte Installation von llama.cpp-Runtime und GGUF-Modell aus lokalen SHA256-geprueften ZIPs",
       "visible": true,
       "project_page": "https://github.com/Master0701/MediaHub_Plugins/tree/main/ai_node_plugins/interaktions_ki",
-      "package_asset": "MediaHub_Interaktions-KI_v0.1.16.mhaiplugin",
-      "release_asset": "MediaHub_Interaktions-KI_v0.1.16.mhaiplugin",
-      "sha256_asset": "MediaHub_Interaktions-KI_v0.1.16.mhaiplugin.sha256",
+      "package_asset": "MediaHub_Interaktions-KI_v0.1.17.mhaiplugin",
+      "release_asset": "MediaHub_Interaktions-KI_v0.1.17.mhaiplugin",
+      "sha256_asset": "MediaHub_Interaktions-KI_v0.1.17.mhaiplugin.sha256",
       "targets": [
         "windows_compute"
       ],
@@ -135,15 +135,15 @@
     {
       "id": "mediahub.voice_assistant",
       "name": "MediaHub Voice Assistant",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "type": "worker",
       "api_version": "1",
       "description": "Lokaler Windows-Sprachassistent mit manueller Spracheingabe, Wake-Word, Speech-to-Text und Piper-Sprachausgabe.",
       "visible": true,
       "project_page": "https://github.com/Master0701/MediaHub_Plugins/tree/main/ai_node_plugins/voice_assistant",
-      "package_asset": "MediaHub_VoiceAssistant_v0.1.0.mhaiplugin",
-      "release_asset": "MediaHub_VoiceAssistant_v0.1.0.mhaiplugin",
-      "sha256_asset": "MediaHub_VoiceAssistant_v0.1.0.mhaiplugin.sha256",
+      "package_asset": "MediaHub_VoiceAssistant_v0.1.1.mhaiplugin",
+      "release_asset": "MediaHub_VoiceAssistant_v0.1.1.mhaiplugin",
+      "sha256_asset": "MediaHub_VoiceAssistant_v0.1.1.mhaiplugin.sha256",
       "targets": [
         "windows_compute"
       ],

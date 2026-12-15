@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 — Netzwerk-Jarvis
+
+- Netzwerk-Profil und Piper-WAV-Synthese für die Browser-Wiedergabe ohne Mikrofon am Node.
+- Interaktions-KI 0.1.17 und Compute Node 0.2.3 für die neue Netzwerkstrecke.
+- Lokale Steuerung und bestehende Freigaben erhalten; simulierte Integrationstests bestanden.
+
 ## 0.1.0 — Release-Vorbereitung
 
 - Regulaeres Code-Manifest und Paket ohne DEV-Testdateien.

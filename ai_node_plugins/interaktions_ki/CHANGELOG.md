@@ -1,3 +1,9 @@
+## MediaHub Interaktions-KI v0.1.17 – Netzwerk-Jarvis
+
+- Vollständige Jarvis-Einstellungen im HTTPS-KI-Chat, alte Platzhalter entfernt.
+- Browser-Sprachaufnahme und Piper-WAV-Wiedergabe mit bestehender Chat-/ioBroker-API.
+- Netzwerk-Integration mit simulierten Providern getestet; echte Windows-Abnahme offen.
+
 ## MediaHub Interaktions-KI v0.1.13 – Windows Compute Node
 
 - Nach ausdruecklich bestaetigter Runtime- und Modellinstallation wird das gewaehlte CPU-/CUDA-Profil in `launch_config.json` gespeichert.

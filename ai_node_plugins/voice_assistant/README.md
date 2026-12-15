@@ -1,6 +1,10 @@
-# MediaHub Voice Assistant 0.1.0
+# MediaHub Voice Assistant 0.1.1
 
-Regulaeres Windows-Compute-Node-Codepaket (`MediaHub_VoiceAssistant_v0.1.0.mhaiplugin`). Abhaengigkeiten: Python Runtime 0.1.4, Speech-to-Text 0.1.4 und Interaktions-KI 0.1.16. Der normale Installationsplan bestaetigt die Codeinstallation; die vorbereitete verwaltete Voice-Runtime und die bestaetigten Modelle muessen bereits verifiziert vorliegen. Keine Fremdmodelle oder Wheels im Plugin-Paket. Frische Online-Runtime-Bereitstellung und regulare Neustartabnahme sind noch offen. Keine automatische Mikrofonaktivierung. Historische DEV-Nachweise unten bleiben erhalten.
+Regulaeres Windows-Compute-Node-Codepaket (`MediaHub_VoiceAssistant_v0.1.1.mhaiplugin`). Abhaengigkeiten: Python Runtime 0.1.4, Speech-to-Text 0.1.4 und Interaktions-KI 0.1.17. Der normale Installationsplan bestaetigt die Codeinstallation; die vorbereitete verwaltete Voice-Runtime und die bestaetigten Modelle muessen bereits verifiziert vorliegen. Keine Fremdmodelle oder Wheels im Plugin-Paket. Frische Online-Runtime-Bereitstellung und regulare Neustartabnahme sind noch offen. Keine automatische Mikrofonaktivierung. Historische DEV-Nachweise unten bleiben erhalten.
+
+## Netzwerk-Jarvis v0.1.1
+
+Zentrales Profil, Piper-WAV für den Browser und getrennte lokale Aufnahme. Keine Fremdmodelle im Paket; keine automatische Mikrofonaktivierung. Echte Windows-/Browser-Abnahme offen.
 
 ---
 

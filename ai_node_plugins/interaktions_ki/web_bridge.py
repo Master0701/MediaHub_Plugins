@@ -151,6 +151,30 @@ class Bridge:
         if not isinstance(result,dict): raise ValueError('invalid_voice_response')
         return result
 
+    def network_voice(self, data, timeout=360):
+        url = jarvis_local_url(self.node_url)
+        if url is None:
+            raise ValueError('voice_requires_loopback_node')
+        origin = url.rsplit('/', 1)[0]
+        req = urllib.request.Request(url + '/network', data=json.dumps(data).encode(), method='POST',
+            headers={'Content-Type':'application/json','Authorization':'Bearer '+self.token,'Origin':origin})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        try:
+            with opener.open(req, timeout=timeout) as response:
+                raw = response.read(17*1024*1024+1)
+        except urllib.error.HTTPError as exc:
+            try:
+                reason = json.loads(exc.read(4096)).get('error', 'Jarvis nicht verfügbar')
+            except Exception:
+                reason = 'Jarvis nicht verfügbar (HTTP %s)' % exc.code
+            raise ValueError(str(reason)[:500]) from None
+        if len(raw) > 17*1024*1024:
+            raise ValueError('voice_response_too_large')
+        result = json.loads(raw)
+        if not isinstance(result, dict):
+            raise ValueError('invalid_voice_response')
+        return result
+
     def _voice_snapshot(self):
         s=self.voice_session
         if s is None: return {'running':False,'mode':'off','chat_id':None,'revision':0,'generation':None,'error':''}
@@ -449,6 +473,16 @@ class Bridge:
 
             def _dispatch(self, method, path, body):
                 parts = [urllib.parse.unquote(x) for x in path.strip("/").split("/")]
+                def network_allowed():
+                    return bool(lan_host and (lan_password is not None or lan_credentials is not None)
+                                and self.headers.get_all('Origin') == ['https://' + self.headers['Host']]
+                                and self.headers.get('Sec-Fetch-Site') != 'cross-site')
+                if path == '/api/jarvis/network':
+                    if method != 'POST' or not network_allowed():
+                        return self.reply(403, {'error':'authenticated_lan_origin_required'})
+                    if body.get('action') not in ('profile', 'save', 'synthesize'):
+                        return self.reply(400, {'error':'invalid_network_voice_action'})
+                    return self.reply(200, bridge.network_voice(body))
                 if path == '/api/jarvis/chat':
                     host=self.headers.get_all('Host') or []
                     origin=self.headers.get_all('Origin') or []
@@ -651,7 +685,7 @@ class Bridge:
                     vad = body.get("vad_filter", True)
                     if not isinstance(reuse, bool) or not isinstance(vad, bool):
                         return self.reply(400, {"error": "Ungueltige Speech-Optionen"})
-                    if not isinstance(model, str) or model not in ("small", "medium", "large-v3", "turbo"):
+                    if not isinstance(model, str) or model not in ("tiny", "base", "small", "medium", "large-v3", "turbo", "large-v3-turbo"):
                         return self.reply(400, {"error": "Unbekanntes Sprachmodell"})
                     encoded = body.get("audio_base64")
                     if not isinstance(encoded, str) or len(encoded) > 950000:
@@ -693,6 +727,12 @@ class Bridge:
                             bits_per_sample != 16 or block_align != 2 or byte_rate != 32000 or
                             data_size == 0 or data_size > 640000 or data_size % 2):
                         return self.reply(400, {"error": "Erwartet: PCM-WAV, 16 kHz, Mono, 16 Bit, maximal 20 Sekunden"})
+                    if body.get('network_profile') is True:
+                        if not network_allowed():
+                            return self.reply(403, {'error':'authenticated_lan_origin_required'})
+                        result = bridge.network_voice({'action':'transcribe','audio_wav_b64':encoded,
+                            'reuse_model':reuse,'vad_filter':vad,'hotwords':hotwords.strip()})
+                        return self.reply(200, result)
                     audio_path = None
                     try:
                         with tempfile.NamedTemporaryFile(prefix="mediahub_mic_", suffix=".wav", delete=False) as tmp:
@@ -779,6 +819,8 @@ class Bridge:
                                     "SELECT id,role,content FROM messages WHERE chat_id=? ORDER BY rowid", (cid,)).fetchall()
                             return self.reply(200, {"messages":[{"id":a,"role":b,"content":c,"attachments":[]} for a,b,c in rows]})
                         if method == "POST":
+                            if body.get('network_profile') is True and not network_allowed():
+                                return self.reply(403, {'error':'authenticated_lan_origin_required'})
                             content = str(body.get("content","")).strip()
                             if not content or len(content)>50000:
                                 return self.reply(400, {"error":"Nachricht fehlt oder ist zu lang"})
@@ -791,21 +833,25 @@ class Bridge:
                                     (uuid.uuid4().hex,cid,"user",content))
                                 bridge.db.commit()
                             generated = False
+                            answer = None
                             if body.get("generate", True):
                                 messages = [{"role":r,"content":c} for r,c in reversed(history)]
                                 messages.append({"role":"user","content":content})
-                                created = bridge.node("/jobs","POST",{
-                                    "job_type":"chat","payload":{"messages":messages},"execution":{}})
-                                job_id = created.get("id") or created.get("job_id")
-                                if not job_id: raise ValueError("Compute Node lieferte keine Job-ID")
-                                finished = bridge.node("/jobs/"+urllib.parse.quote(str(job_id),safe="")+"/execute","POST",{})
-                                if finished.get("status") != "completed":
-                                    raise ValueError("KI-Auftrag fehlgeschlagen: "+str(finished.get("error")))
-                                result = finished.get("result") or {}
-                                output = result.get("output") or {}
-                                if result.get("worker_id") != "mediahub.interaktions_ki.worker":
-                                    raise ValueError("Falscher Worker: "+str(result.get("worker_id")))
-                                answer = output.get("text")
+                                if body.get('network_profile') is True:
+                                    answer = bridge.network_voice({'action':'chat','messages':messages}).get('text')
+                                else:
+                                    created = bridge.node("/jobs","POST",{
+                                        "job_type":"chat","payload":{"messages":messages},"execution":{}})
+                                    job_id = created.get("id") or created.get("job_id")
+                                    if not job_id: raise ValueError("Compute Node lieferte keine Job-ID")
+                                    finished = bridge.node("/jobs/"+urllib.parse.quote(str(job_id),safe="")+"/execute","POST",{})
+                                    if finished.get("status") != "completed":
+                                        raise ValueError("KI-Auftrag fehlgeschlagen: "+str(finished.get("error")))
+                                    result = finished.get("result") or {}
+                                    output = result.get("output") or {}
+                                    if result.get("worker_id") != "mediahub.interaktions_ki.worker":
+                                        raise ValueError("Falscher Worker: "+str(result.get("worker_id")))
+                                    answer = output.get("text")
                                 if not isinstance(answer,str) or not answer.strip():
                                     raise ValueError("Keine KI-Antwort erhalten")
                                 with bridge.lock:
@@ -813,7 +859,10 @@ class Bridge:
                                         (uuid.uuid4().hex,cid,"assistant",answer))
                                     bridge.db.commit()
                                 generated = True
-                            return self.reply(200, {"generated":generated})
+                            response = {"generated":generated}
+                            if body.get('network_profile') is True:
+                                response['answer'] = answer
+                            return self.reply(200, response)
                 return self.reply(404, {"error":"API-Endpunkt nicht vorhanden"})
         return Handler
 

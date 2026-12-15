@@ -1,4 +1,8 @@
-# MediaHub Interaktions-KI v0.1.13
+# MediaHub Interaktions-KI v0.1.17
+
+## Netzwerk-Jarvis v0.1.17
+
+Gemeinsames Jarvis-Profil im authentifizierten LAN-HTTPS-Chat mit Browser-Mikrofon und Piper-Wiedergabe; Voice Assistant 0.1.1 und Windows Compute Node 0.2.3 erforderlich für die neue Sprachkette. Chat und ioBroker/OpenAI-API bleiben erhalten. Echte Browser-/CUDA-Abnahme steht aus.
 
 **Bisheriger Nulltest (17.11.2026):** Lokaler Chat über llama.cpp/GGUF auf der Windows Compute Node wurde in getrennten CPU- und CUDA-Nullinstallationen erfolgreich getestet. Das Plugin bleibt ein separat installierbares `.mhaiplugin` und ist im Katalog sichtbar, aber nicht automatisch installierbar (`catalog.visible=true`, `auto_install=false`).
 

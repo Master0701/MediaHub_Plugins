@@ -72,7 +72,7 @@ class MediaHubVoiceAssistantPlugin:
                 local = importlib.import_module(self._core_name + '.local_service')
                 self._local = local.LocalVoiceService(self._controller, self._dialog, self._piper, self._dialog_lock)
                 self._workers.register(
-                    worker_id=WORKER_ID, name=('MediaHub Voice Assistant' if context['plugin_version'] == '0.1.0' else 'MediaHub Voice Assistant DEV'),
+                    worker_id=WORKER_ID, name=('MediaHub Voice Assistant' if context['plugin_version'] in ('0.1.0', '0.1.1') else 'MediaHub Voice Assistant DEV'),
                     job_types=[JOB_TYPE, DIALOG_JOB], handler=self.handle,
                     metadata={'plugin_id': PLUGIN_ID,
                               'plugin_version': context['plugin_version'],
@@ -353,6 +353,81 @@ class MediaHubVoiceAssistantPlugin:
         if chat_session is not None: options['chat_session']=chat_session
         if chat_history is not None: options['chat_history']=chat_history
         return self.local_profile_start(path, mode, expected=expected, activity=activity, **options)
+
+    def network_inference(self, path, action, payload, *, activity):
+        """Authenticated host bridge only; no microphone, playback or downloads."""
+        import base64
+        from dataclasses import replace
+        if not activity.try_begin_local_job():
+            raise RuntimeError('voice_node_busy_or_asleep')
+        try:
+            with self._lock:
+                if self._state != 'ready' or self._local.status()['running'] or self._local.status()['cleanup_uncertain']:
+                    raise RuntimeError('stop_local_voice_first')
+                if not self._dialog_lock.acquire(blocking=False):
+                    raise RuntimeError('voice_dialog_busy')
+                try:
+                    profile = self._profile_module().load_profile(path)
+                    if not profile.enabled:
+                        raise RuntimeError('voice_profile_disabled')
+                    job = uuid4().hex
+                    if action == 'transcribe':
+                        if not (profile.manual_allowed or profile.wake_allowed):
+                            raise RuntimeError('activation_not_allowed')
+                        dialog = importlib.import_module(self._core_name + '.node_dialog')
+                        audio = dialog.decode_audio(payload['audio_wav_b64'])
+                        import tempfile
+                        worker = self._dialog.worker('mediahub.speech_to_text', 'speech_to_text')
+                        selected = worker['handler'].voice_profile_check(profile.speech_backend)
+                        mode = 'gpu' if selected['backend'] == 'cuda' else 'cpu'
+                        options = {'language': 'de', 'model': profile.speech_model,
+                                   'compute_type': 'float16' if mode == 'gpu' else 'int8',
+                                   'local_files_only': True, 'reuse_model': payload['reuse_model'],
+                                   'vad_filter': payload['vad_filter'], 'hotwords': payload['hotwords'] or None}
+                        with tempfile.TemporaryDirectory(prefix='mh_network_voice_') as folder:
+                            audio_path = Path(folder) / 'utterance.wav'
+                            audio_path.write_bytes(audio)
+                            result = self._dialog.invoke('mediahub.speech_to_text', 'speech_to_text',
+                                {'input': str(audio_path), 'options': options}, job, {'mode': mode},
+                                local_idle_seconds=profile.speech_idle_seconds)
+                        trans = result.get('transcription') or {}
+                        if not isinstance(trans.get('text'), str):
+                            raise RuntimeError('invalid_transcription')
+                        return {'text': trans['text'], 'language': trans.get('language')}
+                    if action == 'chat':
+                        result = self._dialog.invoke('mediahub.interaktions_ki', 'chat',
+                            {'messages': payload['messages']}, job, {}, local_idle_seconds=profile.chat_idle_seconds,
+                            local_voice_profile=(profile.chat_backend, profile.chat_context))
+                        answer = result.get('text')
+                        if not isinstance(answer, str) or not answer.strip() or result.get('tool_calls'):
+                            raise RuntimeError('invalid_chat_answer')
+                        return {'text': answer}
+                    if action != 'synthesize' or not profile.tts_enabled:
+                        raise RuntimeError('voice_tts_disabled')
+                    if self._piper is None:
+                        raise RuntimeError('piper_unavailable')
+                    runtime = importlib.import_module(self._core_name + '.wake_runtime')
+                    assets = importlib.import_module(self._core_name + '.reviewed_assets')
+                    tts = importlib.import_module(self._core_name + '.piper_tts')
+                    text = tts.checked_text(payload['text'])
+                    # Resolver requires an activation mode; no actual local activation is made.
+                    # Only use reviewed installed Piper assets, not any browser-supplied path.
+                    if self._applied_profile != profile or self._piper.spec is None or self._piper.failed:
+                        options = assets.resolve(runtime.runtime_base(), replace(profile, manual_allowed=True), 'manual',
+                                                 resource_manager=self._piper.manager)
+                        self._piper.configure(options['voice_spec'], backend=profile.piper_backend,
+                            cpu_fallback=profile.piper_cpu_fallback, tts_settings=profile.tts,
+                            **options.get('piper_cuda', {}))
+                        self._applied_profile = profile
+                    audio = self._piper.synthesize(text, profile.tts)
+                    if not isinstance(audio, tts.PcmAudio):
+                        raise RuntimeError('invalid_piper_audio')
+                    return {'audio_wav_b64': base64.b64encode(audio.wav_bytes()).decode('ascii'),
+                            'backend': self._piper.last_backend, 'played': False}
+                finally:
+                    self._dialog_lock.release()
+        finally:
+            activity.end_job()
 
     def local_chat_events(self, session, after, history=None):
         with self._lock:

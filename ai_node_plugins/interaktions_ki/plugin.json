@@ -1,7 +1,7 @@
 {
   "id": "mediahub.interaktions_ki",
   "name": "MediaHub Interaktions-KI",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "type": "worker",
   "entrypoint": "plugin:MediaHubInteraktionsKIPlugin",
   "api_version": "1",

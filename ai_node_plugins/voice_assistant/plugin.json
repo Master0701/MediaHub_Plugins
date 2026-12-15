@@ -1,7 +1,7 @@
 {
   "id": "mediahub.voice_assistant",
   "name": "MediaHub Voice Assistant",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "worker",
   "entrypoint": "plugin:MediaHubVoiceAssistantPlugin",
   "api_version": "1",
@@ -35,7 +35,7 @@
     },
     {
       "id": "mediahub.interaktions_ki",
-      "minimum_version": "0.1.16",
+      "minimum_version": "0.1.17",
       "targets": [
         "windows_compute"
       ]
