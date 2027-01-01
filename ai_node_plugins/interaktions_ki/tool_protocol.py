@@ -304,4 +304,8 @@ def response(message, finish_reason, definitions, choice, forced):
         raise ValueError("KI hat keinen gueltigen verpflichtenden Tool-Aufruf erzeugt")
     elif finish_reason not in ("stop", "length") or not isinstance(content, str) or not content.strip():
         raise ValueError("llama-server lieferte keinen Antworttext oder ungueltigen Abschluss")
-    return copy.deepcopy(message)
+    # Do not forward provider-specific reasoning fields to API clients.
+    result = copy.deepcopy(message)
+    for key in ("reasoning_content", "reasoning", "thinking"):
+        result.pop(key, None)
+    return result

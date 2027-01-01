@@ -1,3 +1,11 @@
+# MediaHub Plugin-Nulltest v1.0.31 – Jarvis V2 Modellwahl
+
+- Auswahl aller vier Qwen3-Modelle, automatische Backend-Wahl sowie bestehende CPU/GPU/All-Profile.
+- Echte Plan-, Modellinventar-, Inferenz- und Loeschschutz-Nachweise; optionaler Wechsel und Entfernung des alten Modells.
+- Voice-Installationsplan erhaelt dieselbe Modell-ID; vorhandene Core-Tests bleiben erhalten.
+- Online-Kompatibilitaetsstart auf aktuelle Version umgestellt. Vorgesehene Zielpins: Plugins v0.5.37/Interaktions-KI 0.1.18, AI-Node v0.9.4/Windows 0.2.4; vor Release abgleichen.
+- Windows-PowerShell-5.1- und echter Online-Praxistest noch offen.
+
 # MediaHub Plugin-Nulltest v1.0.30 – aktualisierte Release-Pins
 
 - Zielpakete: Interaktions-KI 0.1.17, Voice Assistant 0.1.1, Windows Compute Node 0.2.3; Release-Tags v0.5.36 und v0.9.3.

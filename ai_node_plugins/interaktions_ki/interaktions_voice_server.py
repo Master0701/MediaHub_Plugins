@@ -163,7 +163,7 @@ class VoiceProfileSession:
             self.stack.enter_context(self.manager.model_use(OWNER))
         device, env = standard.cuda_launch_environment() if self.mode == 'cuda' else (None, None)
         binary, model = standard._paths(self.mode, self.root)
-        key = (self.root, self.mode, self.tokens, device)
+        key = (self.root, self.mode, self.tokens, device, model)
         with s.lock:
             warm = s.proc is not None and s.proc.poll() is None and s.key == key
             if warm and not standard.server_health(int(s.endpoint.rsplit(':',1)[1])).get('reachable'):
@@ -212,7 +212,8 @@ class VoiceProfileSession:
         with s.lock:
             if not self.ready or s.proc is None or s.proc.poll() is not None:
                 return {'backend_used':None,'backend_verified':False,'reason':'voice_server_not_owned'}
-            return standard.process_backend_evidence(self.mode,s.log,s.proc.pid)
+            return {**standard.process_backend_evidence(self.mode,s.log,s.proc.pid),
+                    'model_used': s.key[-1].parent.name}
 
     def __exit__(self, kind, value, tb):
         s = self.server

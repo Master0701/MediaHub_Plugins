@@ -451,8 +451,10 @@ def run(a):
         else:raise RuntimeError('Initial isolated Node startup timed out')
         need(client.request('/plugins/voice/restart-status',auth=False)[0]==401,'Restart status not authenticated')
         worker(client,False);initial=client.status();need(initial.get('state')=='idle','Not a fresh restart state')
-        s,plan=client.request('/plugins/plan','POST',pkg.read_bytes(),{'Content-Type':'application/octet-stream','X-Plugin-Filename':pkg.name,'X-Plugin-SHA256':a.voice_sha256,'X-Speech-Install-Profile':backend,'X-Interaktions-KI-Profile':backend},timeout=7200)
+        s,plan=client.request('/plugins/plan','POST',pkg.read_bytes(),{'Content-Type':'application/octet-stream','X-Plugin-Filename':pkg.name,'X-Plugin-SHA256':a.voice_sha256,'X-Speech-Install-Profile':backend,'X-Interaktions-KI-Profile':backend,'X-Interaktions-KI-Model':a.model},timeout=7200)
         need(200<=s<300,'Voice plan HTTP '+str(s));pid=accept_plan(plan,a.voice_sha256,backend,{x['id']:x for x in source_plan['voice_assets']},local=local)
+        ki_plan=plan['plan'].get('interaktions_ki_tools') or {}
+        need(ki_plan.get('model_id')==a.model and ki_plan.get('profile_selected')==backend,'Voice KI model/profile mismatch')
         # Verify exact dependency package hashes in the returned plan.
         deps={'mediahub.python_runtime':a.python_sha256,'mediahub.speech_to_text':a.speech_sha256,'mediahub.interaktions_ki':a.ki_sha256,PLUGIN:a.voice_sha256}
         for step in plan['plan']['installation_steps']:need(step.get('sha256')==deps[step['plugin_id']],'Dependency plan hash mismatch')
@@ -488,6 +490,7 @@ def run(a):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True);p.add_argument('--release-plan',type=Path,required=True);p.add_argument('--mode',choices=('cpu','gpu'),required=True);p.add_argument('--license-ack',required=True)
+    p.add_argument('--model',choices=('qwen3_1_7b_q8_0','qwen3_4b_q4_k_m','qwen3_8b_q4_k_m','qwen3_14b_q4_k_m'),default='qwen3_1_7b_q8_0')
     for name in ('exe','python','speech','ki','voice'):
         p.add_argument('--'+name,type=Path,required=True);p.add_argument('--'+name+'-sha256',required=True)
     return run(p.parse_args())

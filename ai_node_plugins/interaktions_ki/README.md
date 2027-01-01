@@ -1,6 +1,14 @@
-# MediaHub Interaktions-KI v0.1.17
+# MediaHub Interaktions-KI v0.1.18
 
-## Netzwerk-Jarvis v0.1.17
+## Jarvis V2 – Modellwahl und Wechsel
+
+- Vier Qwen3-Modelle: 1.7B Q8_0, 4B, 8B und 14B Q4_K_M.
+- Der Windows-Node-Installationsplan bindet die gewaehlte Modell-ID und CPU/CUDA/Auto. Ein Modellwechsel wird erst nach echter Inferenz bestaetigt; Fehler stellen die zuvor funktionierende Konfiguration wieder her.
+- Inaktive installierte Modelle koennen ueber den Node entfernt werden. Andere Modelle und aktive/unklare Konfigurationen bleiben geschuetzt.
+- V2-Tools-Manifest 0.2.0 und Windows Compute Node 0.2.4 sind die vorgesehenen passenden Release-Staende. Kein Download ohne bestaetigten Installationsplan.
+- Windows-Integrationsregression sowie isolierte CPU-/CUDA-Praxispruefung des Entwicklungsstands bestanden. Der neue Online-Nulltest v1.0.31 nach Veroeffentlichung steht aus; 14B-CUDA wurde nicht praktisch freigegeben.
+
+## Historischer Netzwerk-Jarvis v0.1.17
 
 Gemeinsames Jarvis-Profil im authentifizierten LAN-HTTPS-Chat mit Browser-Mikrofon und Piper-Wiedergabe; Voice Assistant 0.1.1 und Windows Compute Node 0.2.3 erforderlich für die neue Sprachkette. Chat und ioBroker/OpenAI-API bleiben erhalten. Echte Browser-/CUDA-Abnahme steht aus.
 

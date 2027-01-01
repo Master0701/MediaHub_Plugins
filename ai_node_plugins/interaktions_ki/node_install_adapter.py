@@ -14,6 +14,9 @@ import re
 class InteraktionsKIInstallError(RuntimeError):
     pass
 
+MODEL_FILES = {'qwen3_1_7b_q8_0': 'Qwen3-1.7B-Q8_0.gguf', 'qwen3_4b_q4_k_m': 'Qwen3-4B-Q4_K_M.gguf', 'qwen3_8b_q4_k_m': 'Qwen3-8B-Q4_K_M.gguf', 'qwen3_14b_q4_k_m': 'Qwen3-14B-Q4_K_M.gguf'}
+LEGACY_MODEL = "qwen3_1_7b_q8_0"
+
 _PREFIX = "MEDIAHUB_INTERAKTIONS_KI_"
 _FIELDS = ("ARCHIVE", "SHA256", "TARGET", "MODEL_ARCHIVE", "MODEL_SHA256", "MODEL_TARGET")
 
@@ -34,7 +37,7 @@ def _digest(path: str) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def _resolve_local_catalog() -> dict[str, str]:
+def _resolve_local_catalog(model_id: str = LEGACY_MODEL) -> dict[str, str]:
     """Resolve pinned local packages; never download or install here."""
     import json
     import shutil
@@ -71,7 +74,10 @@ def _resolve_local_catalog() -> dict[str, str]:
     runtime = data.get("runtime") or {}
     packages = runtime.get("packages") or {}
     chosen = packages.get(profile)
-    model = data.get("model")
+    if model_id not in MODEL_FILES:
+        raise InteraktionsKIInstallError("Unbekanntes KI-Modell")
+    models = data.get("models")
+    model = models.get(model_id) if isinstance(models, dict) else (data.get("model") if model_id == LEGACY_MODEL else None)
     if not isinstance(chosen, dict) or not isinstance(model, dict):
         raise InteraktionsKIInstallError("Runtime- oder Modellpaket fehlt im Manifest")
     archive_root = root / "tools" / "interaktions-ki"
@@ -86,7 +92,7 @@ def _resolve_local_catalog() -> dict[str, str]:
         "ARCHIVE": archive(chosen), "SHA256": str(chosen.get("sha256") or ""),
         "MODEL_ARCHIVE": archive(model), "MODEL_SHA256": str(model.get("sha256") or ""),
         "TARGET": str(target_root / "plugin_runtimes" / "interaktions_ki" / ("llama_" + profile)),
-        "MODEL_TARGET": str(target_root / "plugin_runtimes" / "interaktions_ki" / "models" / "qwen3_1_7b_q8_0"),
+        "MODEL_TARGET": str(target_root / "plugin_runtimes" / "interaktions_ki" / "models" / model_id),
     }
 
 def prepare_runtime(manifest: dict, package_root: Path, *, approved: bool,
@@ -101,13 +107,16 @@ def prepare_runtime(manifest: dict, package_root: Path, *, approved: bool,
     target_root = Path(os.environ.get("MEDIAHUB_COMPUTE_RUNTIME") or
                        (Path.home() / ".mediahub" / "compute_node"))
     profile = pinned_tools["profile_selected"]
+    model_id = pinned_tools.get("model_id", LEGACY_MODEL)
+    if not isinstance(model_id, str) or model_id not in MODEL_FILES:
+        raise InteraktionsKIInstallError("Unbekanntes KI-Modell")
     config = {
         "ARCHIVE": str(items["runtime"].get("path") or ""),
         "SHA256": str(items["runtime"].get("sha256") or ""),
         "MODEL_ARCHIVE": str(items["model"].get("path") or ""),
         "MODEL_SHA256": str(items["model"].get("sha256") or ""),
         "TARGET": str(target_root / "plugin_runtimes" / "interaktions_ki" / ("llama_" + profile)),
-        "MODEL_TARGET": str(target_root / "plugin_runtimes" / "interaktions_ki" / "models" / "qwen3_1_7b_q8_0"),
+        "MODEL_TARGET": str(target_root / "plugin_runtimes" / "interaktions_ki" / "models" / model_id),
     }
     missing = [field for field, value in config.items() if not value]
     if missing:
@@ -133,8 +142,10 @@ def prepare_runtime(manifest: dict, package_root: Path, *, approved: bool,
     # Validate both archive structures BEFORE modifying either target.
     module.preflight_local_archive(
         archive_path=config["ARCHIVE"], expected_sha256=config["SHA256"], model=False)
-    module.preflight_local_archive(
+    checked_model = module.preflight_local_archive(
         archive_path=config["MODEL_ARCHIVE"], expected_sha256=config["MODEL_SHA256"], model=True)
+    if "model_id" in pinned_tools and checked_model["entry"] != MODEL_FILES[model_id]:
+        raise InteraktionsKIInstallError("GGUF-Dateiname entspricht nicht dem ausgewaehlten Modell")
     # Compare installed files with the independently SHA-pinned ZIPs before
     # reusing either target. A pre-existing directory is never trusted by name.
     runtime_existing = module.inspect_installed_archive(
@@ -180,13 +191,22 @@ def prepare_runtime(manifest: dict, package_root: Path, *, approved: bool,
     settings_dir = target_root / "plugin_runtimes" / "interaktions_ki"
     settings_dir.mkdir(parents=True, exist_ok=True)
     settings_file = settings_dir / "launch_config.json"
-    staged = settings_dir / "launch_config.json.tmp"
+    switch_pending = False
+    if settings_file.is_file() and "model_id" in pinned_tools:
+        previous = json.loads(settings_file.read_text(encoding="utf-8-sig"))
+        switch_pending = (previous.get("model_id", LEGACY_MODEL) != model_id
+                          or previous.get("profile") != profile
+                          or (settings_dir / "pending_model.json").exists())
+        if switch_pending:
+            settings_file = settings_dir / "pending_model.json"
+    staged = settings_file.with_suffix(".json.tmp")
     try:
         staged.write_text(json.dumps({"schema": 1, "approved": True,
-            "profile": profile}, indent=2) + "\n", encoding="utf-8")
+            "profile": profile, **({"model_id": model_id, "model_file": model_file.name}
+                               if "model_id" in pinned_tools else {})}, indent=2) + "\n", encoding="utf-8")
         staged.replace(settings_file)
     finally:
         staged.unlink(missing_ok=True)
     return {**runtime_status, "model_status": model_status,
-            "model": model_status["model"], "model_load_verified": False,
-            "requires_runtime_health_check": True}
+            "model": model_status["model"], "model_id": model_id, "model_load_verified": False,
+            "requires_runtime_health_check": True, "switch_pending": switch_pending}

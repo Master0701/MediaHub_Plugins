@@ -253,6 +253,19 @@ class WorkerTests(unittest.TestCase):
             result = worker.create_handler({})({"payload": payload})
         return result, captured[0]
 
+    def test_german_policy_preserves_external_system_and_native_tools(self):
+        body = dict(BODY, messages=[{"role": "system", "content": "Keep permissions."}, *BODY["messages"]])
+        result, sent = self.run_worker(body)
+        self.assertTrue(sent["messages"][0]["content"].startswith("Keep permissions."))
+        self.assertIn("standardmaessig auf Deutsch", sent["messages"][0]["content"])
+        self.assertEqual(sent["tools"], [TOOL])
+        self.assertEqual(result["message"], MESSAGE)
+
+    def test_provider_reasoning_not_forwarded(self):
+        msg = {"role": "assistant", "content": "Hallo", "reasoning_content": "internal"}
+        result, _ = self.run_worker({"messages": BODY["messages"]}, msg, "stop")
+        self.assertEqual(result["message"], {"role": "assistant", "content": "Hallo"})
+
     def test_native_forwarding_and_null_content(self):
         original = copy.deepcopy(BODY)
         result, sent = self.run_worker(BODY)

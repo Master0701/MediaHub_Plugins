@@ -1,7 +1,7 @@
 {
-  "tag": "v0.5.36",
-  "mode": "all",
-  "plugin": null,
-  "plugin_id": null,
-  "package": null
+  "tag": "v0.5.37",
+  "mode": "single",
+  "plugin": "interaktions_ki",
+  "plugin_id": "mediahub.interaktions_ki",
+  "package": "MediaHub_Interaktions-KI_v0.1.18.mhaiplugin"
 }

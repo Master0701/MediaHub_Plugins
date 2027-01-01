@@ -19,6 +19,8 @@ from typing import Any
 from interaktions_voice_server import VoiceProfileSession, select_profile, voice_server
 from auto_server import ensure_running, backend_evidence, stop_owned, configured_mode, configured_context_tokens, owned_cpu_process, inference_checkpoint, inference_completion, ManagedCudaSession
 import tool_protocol
+from model_switch import activate_pending
+from contextlib import nullcontext
 import uuid
 
 # Opt-in metadata only. Never pass messages, arguments, headers or exceptions here.
@@ -308,6 +310,18 @@ def create_handler(context: dict[str, Any]):
                 ),
             })
 
+        # Preserve caller permissions and tool schemas; language is a response policy.
+        for item in messages:
+            if item["role"] == "system":
+                item["content"] += (
+                    "\nAntworte dem Benutzer standardmaessig auf Deutsch, auch wenn "
+                    "Werkzeugbeschreibungen oder Ergebnisse englisch sind. "
+                    "Nur auf ausdruecklichen Benutzerwunsch eine andere Sprache verwenden. "
+                    "Werkzeugnamen, IDs und Argumente unveraendert lassen. "
+                    "Gib nur die fertige Antwort aus, keine internen Denkprozesse."
+                )
+                break
+
         thinking = payload.get("thinking", False)
         if not isinstance(thinking, bool):
             raise ValueError("payload.thinking muss boolesch sein")
@@ -581,6 +595,31 @@ def create_handler(context: dict[str, Any]):
             _diag("worker_error", diagnostic_id, cause="worker_validation_error; see preceding events" if isinstance(exc, ValueError)
                   else "worker_failure; see preceding model events")
             raise
+    def activate_model_under_maintenance():
+        root = context["plugin_path"].resolve().parent.parent
+        if not (root / "plugin_runtimes/interaktions_ki/pending_model.json").is_file():
+            return None
+
+        def stop():
+            try:
+                voice_server.stop()
+            finally:
+                stop_owned()
+
+        def verify(config):
+            result = admitted_run({"payload": {"messages": [
+                {"role": "user", "content": "Antworte nur mit dem Wort Test."}],
+                "temperature": 0.0, "max_tokens": 64, "thinking": False}})
+            return (result.get("engine") == "llama.cpp"
+                    and result.get("status") == "completed"
+                    and result.get("backend_verified") is True
+                    and result.get("backend_used") == config["profile"]
+                    and result.get("model_used") == config.get("model_id", "qwen3_1_7b_q8_0")
+                    and bool(result.get("text", "").strip()))
+
+        return activate_pending(root, stop=stop, verify=verify, maintenance=nullcontext())
+
+    handler.activate_model_under_maintenance = activate_model_under_maintenance
     handler.voice_profile_check = voice_profile_check
     return handler
 

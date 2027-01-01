@@ -1,3 +1,11 @@
+## MediaHub Interaktions-KI v0.1.18 – Jarvis V2
+
+- Gezielte Wahl der vier Qwen3-GGUF-Modelle und bestaetigtes CPU-/CUDA-Profil.
+- Modellwechsel mit Inferenznachweis und kontrolliertem Rollback; gezieltes Entfernen inaktiver installierter Modelle ueber den Windows Node.
+- Bestehende Modelle und V1-Tools-Assets werden nicht pauschal entfernt. Chat und native Werkzeugaufrufe bleiben erhalten.
+- Entwicklungsstand unter Windows regressionsgeprueft; veroeffentlichte Paketinstallation und neuer Online-Nulltest noch offen.
+- Ziel: Windows Compute Node 0.2.4, V2-Tools-Manifest 0.2.0.
+
 ## MediaHub Interaktions-KI v0.1.17 – Netzwerk-Jarvis
 
 - Vollständige Jarvis-Einstellungen im HTTPS-KI-Chat, alte Platzhalter entfernt.

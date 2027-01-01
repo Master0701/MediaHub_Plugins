@@ -52,7 +52,7 @@ def preflight_local_archive(*, archive_path: str, expected_sha256: str, model: b
             if stat.S_ISLNK(info.external_attr >> 16) or info.flag_bits & 1:
                 raise SafeInstallError("Symlink oder verschluesselter Eintrag")
             total += info.file_size
-            if total > (8_000_000_000 if model else 2_000_000_000):
+            if total > (12_000_000_000 if model else 2_000_000_000):
                 raise SafeInstallError("Archivgroesse ueberschritten")
             if not info.is_dir() and (name.lower().endswith(".gguf") if model else PurePosixPath(name).name.lower() == "llama-server.exe"):
                 matches.append(info)
@@ -140,7 +140,7 @@ def install_local_archive(*, archive_path: str, expected_sha256: str,
 
 def install_local_model_archive(*, archive_path: str, expected_sha256: str,
                                 target_dir: str, confirmed: bool = False,
-                                max_uncompressed_bytes: int = 8_000_000_000) -> dict:
+                                max_uncompressed_bytes: int = 12_000_000_000) -> dict:
     """Install a local, checksum-verified GGUF model ZIP without replacing data.
 
     This function intentionally does not download anything and does not prove

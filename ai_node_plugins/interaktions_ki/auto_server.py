@@ -13,9 +13,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 try:
+    from .node_install_adapter import MODEL_FILES, LEGACY_MODEL
     from .runtime_manager import plan_launch
     from .server_control import server_health, launch_foreground, stop_process, LaunchCleanupError
 except ImportError:
+    from node_install_adapter import MODEL_FILES, LEGACY_MODEL
     from runtime_manager import plan_launch
     from server_control import server_health, launch_foreground, stop_process, LaunchCleanupError
 
@@ -26,6 +28,7 @@ _owned_log = None
 _owned_port = None
 _owned_gpu_uuid = None
 _owned_context_tokens = None
+_owned_model = None
 _managed_manager = None
 _managed_poisoned = False
 _quarantine_lease = None
@@ -45,8 +48,25 @@ def _paths(mode: str, runtime_root: Path | None = None) -> tuple[Path, Path]:
     root = Path(runtime_root or os.environ.get('MEDIAHUB_COMPUTE_RUNTIME') or _installed_runtime())
     base = root / 'plugin_runtimes' / 'interaktions_ki'
     binary = base / ('llama_cuda' if mode == 'cuda' else 'llama_cpu') / 'llama-server.exe'
-    model = base / 'models' / 'qwen3_1_7b_q8_0' / 'Qwen3-1.7B-Q8_0.gguf'
+    model_id = configured_model(root)
+    model = base / 'models' / model_id / MODEL_FILES[model_id]
     return binary, model
+
+
+def configured_model(runtime_root: Path | None = None) -> str:
+    root = Path(runtime_root or os.environ.get('MEDIAHUB_COMPUTE_RUNTIME') or _installed_runtime())
+    path = root / 'plugin_runtimes' / 'interaktions_ki' / 'launch_config.json'
+    if not path.is_file():
+        return LEGACY_MODEL
+    config = json.loads(path.read_text(encoding='utf-8-sig'))
+    if config.get('schema') != 1 or config.get('approved') is not True:
+        raise RuntimeError('Ungueltige Modellkonfiguration')
+    model_id = config.get('model_id', LEGACY_MODEL)
+    if not isinstance(model_id, str) or model_id not in MODEL_FILES:
+        raise RuntimeError('Unbekanntes konfiguriertes KI-Modell')
+    if config.get('model_file', MODEL_FILES[model_id]) != MODEL_FILES[model_id]:
+        raise RuntimeError('Konfigurierte GGUF-Datei stimmt nicht mit Modell-ID ueberein')
+    return model_id
 
 
 def configured_mode(runtime_root: Path | None = None) -> str | None:
@@ -183,13 +203,19 @@ def ensure_running(endpoint: str, runtime_root: Path | None = None, *,
     if parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1') or not parsed.port:
         raise RuntimeError('Autostart ist ausschliesslich fuer lokalen Loopback erlaubt')
     global _owned_process, _owned_mode, _owned_log, _owned_port, _owned_gpu_uuid, _owned_context_tokens
+    global _owned_model
     context_tokens = configured_context_tokens(root) if gpu_uuid is not None else None
+    binary, model = _paths(mode, root)
     with _lock:
         if gpu_uuid is None and _managed_manager is not None:
             raise RuntimeError('Managed llama-server cannot be accessed through legacy path')
         if gpu_uuid is not None and mode != 'cuda':
             raise RuntimeError('Approved CUDA profile changed')
         if server_health(parsed.port).get('reachable'):
+            if not (_owned_process is not None and _owned_process.poll() is None
+                    and _owned_mode == mode and _owned_port == parsed.port
+                    and _owned_model == model):
+                raise RuntimeError('Fremder llama-server oder anderes Modell aktiv; Node-Neustart erforderlich')
             if gpu_uuid is not None and not (_owned_process is not None
                     and _owned_process.poll() is None and _owned_mode == 'cuda'
                     and _owned_port == parsed.port and _owned_gpu_uuid == gpu_uuid):
@@ -201,7 +227,6 @@ def ensure_running(endpoint: str, runtime_root: Path | None = None, *,
             raise RuntimeError('Eigener llama-server laeuft, antwortet aber nicht')
         if mode not in ('cpu', 'cuda'):
             raise ValueError('MEDIAHUB_LLAMA_MODE muss cpu oder cuda sein')
-        binary, model = _paths(mode, root)
         plan = plan_launch(binary_path=str(binary), model_path=str(model),
                            mode='gpu' if mode == 'cuda' else 'cpu',
                            gpu_layers=99 if mode == 'cuda' else 0,
@@ -223,6 +248,7 @@ def ensure_running(endpoint: str, runtime_root: Path | None = None, *,
             _owned_process = exc.process
             _owned_mode, _owned_log, _owned_port, _owned_gpu_uuid = mode, log_path, parsed.port, gpu_uuid
             _owned_context_tokens = context_tokens
+            _owned_model = model
             raise
         _owned_process = result['process']
         _owned_mode = mode
@@ -230,6 +256,7 @@ def ensure_running(endpoint: str, runtime_root: Path | None = None, *,
         _owned_port = parsed.port
         _owned_gpu_uuid = gpu_uuid
         _owned_context_tokens = context_tokens
+        _owned_model = model
 
 
 def backend_evidence(endpoint: str) -> dict:
@@ -241,7 +268,8 @@ def backend_evidence(endpoint: str) -> dict:
             return {'backend_used': None, 'backend_verified': False,
                     'reason': 'external_or_unowned_server'}
         mode, path, pid = _owned_mode, _owned_log, _owned_process.pid
-    return process_backend_evidence(mode, path, pid)
+        model_id = _owned_model.parent.name if _owned_model else None
+    return {**process_backend_evidence(mode, path, pid), 'model_used': model_id}
 
 
 def process_backend_evidence(mode, path, pid):
@@ -353,7 +381,9 @@ def _stop_locked() -> None:
         if _owned_process.poll() is None:
             raise RuntimeError('llama-server stop not confirmed')
     _owned_process = _owned_mode = _owned_log = _owned_port = _owned_gpu_uuid = None
+    global _owned_model
     _owned_context_tokens = None
+    _owned_model = None
     _managed_poisoned = False
 
 
@@ -458,6 +488,7 @@ class ManagedCudaSession:
         if parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1') or not parsed.port:
             raise RuntimeError('Managed CUDA requires local loopback')
         device, env = cuda_launch_environment()
+        _, model = _paths('cuda', self.root)
         with _lock:
             if _managed_poisoned:
                 raise RuntimeError('Previous llama-server stop uncertain; maintenance required')
@@ -465,7 +496,8 @@ class ManagedCudaSession:
                 raise RuntimeError('Managed llama-server belongs to another resource manager')
             alive = _owned_process is not None and _owned_process.poll() is None
             if alive and (_owned_mode != 'cuda' or _owned_gpu_uuid != device
-                          or _owned_port != urlsplit(endpoint).port or _managed_manager is not self.manager):
+                          or _owned_port != urlsplit(endpoint).port or _managed_manager is not self.manager
+                          or _owned_model != model):
                 raise RuntimeError('Existing llama-server profile/device changed; stop via node maintenance first')
             warm = alive
             if not warm:
@@ -474,7 +506,6 @@ class ManagedCudaSession:
                 self.manager.unregister_model(_GPU_OWNER)
                 _stop_locked()
                 _managed_manager = None
-        _, model = _paths('cuda', self.root)
         self.lease = self.manager.acquire(_GPU_OWNER, device, cuda_budget_mib(model, warm=warm))
         try:
             ensure_running(endpoint, runtime_root=self.root, gpu_uuid=device, environment=env)

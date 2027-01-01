@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.37 – Release-Vorbereitung
+
+- Interaktions-KI 0.1.18: vier Qwen3-Modelle, geprüfter Modellwechsel und gezieltes Entfernen über den Windows Compute Node.
+- Gemeinsamer Nulltest 1.0.31 mit Modellauswahl; lokaler Paketbau geprüft, Windows-/Online-Abnahme des neuen Nulltests offen.
+- Unveränderte Plugin-Pakete behalten ihre Versionen. Speech-/Voice-Rechteprüfung bleibt unverändert offen.
+
 ## Integrationsstand 13.12.2026 (Release-Vorbereitung)
 
 - Voice Assistant 0.1.0, Interaktions-KI 0.1.16, Speech-to-Text 0.1.4 und Python Runtime 0.1.4: reguläre Quellen vorbereitet. Gemeinsamer Nulltest v1.0.29 mit lokaler/GitHub-Auswahl übernommen. Alte private Tests sind keine Release-Assets.
